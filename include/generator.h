@@ -11,9 +11,14 @@ std::string gen_v2ray(const std::vector<Proxy>& proxies);
 std::string gen_xray(const std::vector<Proxy>& proxies, std::string_view remarks = "", const std::vector<Rule>& rules = {});
 std::string gen_xray_jsons(const std::vector<Proxy>& proxies, const std::vector<Balancer>& balancers = {}, const std::vector<Rule>& rules = {});
 
-inline constexpr std::array<std::string_view, 11> supported_targets{
+std::string generate_target(std::string_view target, const std::vector<Proxy>& proxies,
+                            const std::vector<Balancer>& balancers, const std::vector<Rule>& rules,
+                            bool force_balancer = false, std::string_view remarks = "");
+
+inline constexpr std::array<std::string_view, 15> supported_targets{
     "clash", "singbox-android", "sing-box-android", "singbox-pc", "sing-box-pc",
-    "xray", "v2ray", "xray-one", "xray-json", "v2ray-json", "xray-jsons"
+    "xray", "v2ray", "xray-one", "xray-json", "v2ray-json", "xray-jsons",
+    "v2rayn", "throne", "throne_json", "v2rayn_outbound"
 };
 
 constexpr bool is_supported_target(std::string_view target) noexcept {

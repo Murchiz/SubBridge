@@ -240,7 +240,8 @@ bool preferred_metadata_source(std::string_view target, const Route& rt, int ind
     if (target == "clash") {
         return contains_ci(ua, "clash") || contains_ci(meta.content_type, "yaml");
     }
-    if (target == "v2ray" || target == "xray") {
+    if (target == "v2ray" || target == "xray" || target == "v2rayn" ||
+        target == "throne" || target == "throne_json" || target == "v2rayn_outbound") {
         return contains_ci(meta.content_type, "text/plain");
     }
     if (target == "singbox-pc" || target == "sing-box-pc" ||
@@ -528,23 +529,9 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
     if (success_count > 0) {
         std::string content_type;
         try {
-            if (target == "clash") {
-                out_payload = gen_clash(all_proxies, all_rules, all_balancers, source_rt->force_balancer);
-                content_type = converted_content_type(target);
-            } else if (target == "singbox-pc" || target == "sing-box-pc") {
-                out_payload = gen_singbox(all_proxies, "pc", all_rules, all_balancers, source_rt->force_balancer);
-                content_type = converted_content_type(target);
-            } else if (target == "singbox-android" || target == "sing-box-android") {
-                out_payload = gen_singbox(all_proxies, "android", all_rules, all_balancers, source_rt->force_balancer);
-                content_type = converted_content_type(target);
-            } else if (target == "xray-one" || target == "xray-json" || target == "v2ray-json") {
-                out_payload = gen_xray(all_proxies, source_rt->name, all_rules);
-                content_type = converted_content_type(target);
-            } else if (target == "xray-jsons") {
-                out_payload = gen_xray_jsons(all_proxies, all_balancers, all_rules);
-                content_type = converted_content_type(target);
-            } else if (target == "xray" || target == "v2ray") {
-                out_payload = gen_v2ray(all_proxies);
+            if (!target.empty()) {
+                out_payload = generate_target(target, all_proxies, all_balancers, all_rules,
+                                              source_rt->force_balancer, source_rt->name);
                 content_type = converted_content_type(target);
             } else {
                 content_type = meta.content_type.empty() ? "text/plain; charset=utf-8" : meta.content_type;

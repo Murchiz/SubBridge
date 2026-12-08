@@ -26,10 +26,6 @@ std::string json_string_value(std::string_view value) {
     return value.starts_with('"') ? decode_json_string(value.substr(1, value.size() - 2)) : "";
 }
 
-std::string json_member_string(std::string_view object, std::string_view key) {
-    return json_string_value(json_extract_member(object, key));
-}
-
 std::vector<std::string_view> json_objects(std::string_view list) {
     std::vector<std::string_view> objects;
     while (true) {
@@ -109,7 +105,7 @@ Proxy parse_uri(std::string_view uri) {
                     else if (k == "sid") { safe_strncpy(p.sid, v.c_str()); }
                     else if (k == "flow") { safe_strncpy(p.flow, v.c_str()); }
                     else if (k == "path") { safe_strncpy(p.path, v.c_str()); }
-                    else if (k == "host") { safe_strncpy(p.host, v.c_str()); }
+                    else if (k == "host" || k == "authority") { safe_strncpy(p.host, v.c_str()); }
                     else if (k == "alpn") { safe_strncpy(p.alpn, v.c_str()); }
                     else if (k == "serviceName") { safe_strncpy(p.path, v.c_str()); }
                     else if (k == "mode") { safe_strncpy(p.mode, v.c_str()); }
@@ -208,11 +204,42 @@ Proxy parse_uri(std::string_view uri) {
         safe_strncpy(p.sni, sni_decoded.c_str());
         safe_strncpy(p.alpn, get_json_str("alpn").c_str());
         safe_strncpy(p.fp, get_json_str("fp").c_str());
+        safe_strncpy(p.cipher, get_json_str("scy").c_str());
+        auto alter_id = json_extract_member(jstr, "aid");
+        if (alter_id.starts_with('"')) alter_id = alter_id.substr(1, alter_id.size() - 2);
+        safe_strncpy(p.alterId, std::string(alter_id).c_str());
         const auto insecure = json_extract_member(jstr, "insecure");
         p.allow_insecure = insecure.starts_with('"') ? parse_insecure(json_string_value(insecure)) : parse_insecure(insecure);
         if (p.allow_insecure == true && (!get_json_str("pcs").empty() || !get_json_str("vcn").empty())) {
             p.allow_insecure.reset();
         }
+    } else if (scheme == "ss") {
+        auto body = uri.substr(scheme_pos + 3);
+        if (const auto hash = body.find('#'); hash != std::string_view::npos) {
+            safe_strncpy(p.name, url_decode(body.substr(hash + 1), false).c_str());
+            body = body.substr(0, hash);
+        }
+        std::string decoded;
+        if (!body.contains('@')) {
+            decoded = base64_decode(body); // Legacy Base64 of method:password@server:port.
+            body = decoded;
+        }
+        const auto at = body.rfind('@');
+        if (at == std::string_view::npos) return {};
+        auto user = decoded.empty() ? url_decode(body.substr(0, at), false) : decoded.substr(0, at);
+        if (!user.contains(':')) user = base64_decode(user);
+        const auto split = user.find(':');
+        if (split == std::string::npos) return {};
+        const auto endpoint = body.substr(at + 1);
+        const auto host_port = endpoint.substr(0, endpoint.find_first_of("/?"));
+        const auto colon = host_port.rfind(':');
+        if (colon == std::string_view::npos) return {};
+        auto host = host_port.substr(0, colon);
+        if (host.starts_with('[') && host.ends_with(']')) host = host.substr(1, host.size() - 2);
+        safe_strncpy(p.server, std::string(host).c_str());
+        std::from_chars(host_port.data() + colon + 1, host_port.data() + host_port.size(), p.port);
+        safe_strncpy(p.cipher, user.substr(0, split).c_str());
+        safe_strncpy(p.uuid, user.substr(split + 1).c_str());
     }
     return p;
 }
@@ -221,6 +248,7 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     Proxy p{};
     
     std::string proto = json_member_string(outbound, "protocol");
+    const bool native_xray = !proto.empty();
     if (proto.empty()) proto = json_member_string(outbound, "type");
     
     // Skip non-proxy outbounds
@@ -232,6 +260,7 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     
     const auto stream = json_extract_object(outbound, "streamSettings");
     const auto settings = json_extract_object(outbound, "settings");
+    if (native_xray && !settings.empty()) p.xray_outbound = outbound;
     const auto hysteria = json_extract_object(stream, "hysteriaSettings");
     const bool native_hysteria2 = proto == "hysteria" &&
         (json_extract_member(settings, "version") == "2" || json_extract_member(hysteria, "version") == "2");
@@ -292,6 +321,20 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     std::string cipher = endpoint_string("encryption");
     if (cipher.empty()) cipher = endpoint_string("method");
     if (cipher.empty()) cipher = endpoint_string("cipher");
+    if (proto == "vmess") {
+        auto user = native_xray ? settings : outbound;
+        if (native_xray) {
+            const auto servers = json_array_items(json_extract_member(settings, "vnext"));
+            if (!servers.empty()) {
+                const auto users = json_array_items(json_extract_member(servers.front(), "users"));
+                if (!users.empty()) user = users.front();
+            }
+        }
+        if (cipher.empty()) cipher = json_member_string(user, "security");
+        auto alter_id = json_extract_member(user, native_xray ? "alterId" : "alter_id");
+        if (alter_id.starts_with('"')) alter_id = alter_id.substr(1, alter_id.size() - 2);
+        safe_strncpy(p.alterId, std::string(alter_id).c_str());
+    }
     safe_strncpy(p.cipher, cipher.c_str());
 
     // Network / Type
@@ -318,7 +361,7 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     std::string sec = json_member_string(stream, "security");
     if (sec.empty() && !reality.empty()) sec = "reality";
     if (sec.empty() && !tls.empty()) sec = "tls";
-    if (sec.empty()) sec = json_member_string(outbound, "security");
+    if (sec.empty() && (native_xray || proto != "vmess")) sec = json_member_string(outbound, "security");
     if (sec.empty()) sec = json_member_string(outbound, "tls");
     if (sec.empty() && (proto == "trojan" || proto == "hysteria" || proto == "hysteria2")) sec = "tls";
     safe_strncpy(p.security, sec.c_str());
@@ -357,7 +400,8 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     safe_strncpy(p.fp, fp.c_str());
 
     // Reality public key & short ID
-    std::string pbk = json_member_string(reality, "publicKey");
+    std::string pbk = json_member_string(reality, "password");
+    if (pbk.empty()) pbk = json_member_string(reality, "publicKey");
     if (pbk.empty()) pbk = json_member_string(reality, "public_key");
     if (pbk.empty()) pbk = endpoint_string("pbk");
     safe_strncpy(p.pbk, pbk.c_str());
@@ -389,6 +433,8 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
     // Host
     std::string host = transport_string("host");
     if (host.empty()) host = transport_string("Host");
+    if (host.empty()) host = json_member_string(json_extract_object(transport, "headers"), "Host");
+    if (host.empty() && net == "grpc") host = transport_string("authority");
     safe_strncpy(p.host, host.c_str());
 
     // ALPN
@@ -412,11 +458,17 @@ static Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view
 
     // Extra / mode (xhttp)
     std::string mode = transport_string("mode");
+    if (mode.empty() && net == "grpc" && json_extract_member(transport, "multiMode") == "true") mode = "multi";
     safe_strncpy(p.mode, mode.c_str());
 
     auto extra = json_extract_object(transport, "extra");
     if (extra.empty()) extra = json_extract_object(outbound, "extra");
     safe_strncpy(p.extra, std::string(extra).c_str());
+    if (!native_xray && (proto == "hysteria2" || proto == "hy2")) {
+        const auto obfs = json_extract_object(outbound, "obfs");
+        safe_strncpy(p.obfs, json_member_string(obfs, "type").c_str());
+        safe_strncpy(p.obfs_pass, json_member_string(obfs, "password").c_str());
+    }
 
     return p;
 }

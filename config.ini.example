@@ -42,6 +42,7 @@ user_agent1 = v2rayng
 #   - http://127.0.0.1:25503 (Sing-Box Android JSON)
 # Use xray-jsons for a JSON subscription containing balancers and individual nodes.
 # Supported targets: clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons, v2ray
+# Client-specific internal links: v2rayn, throne, throne_json, v2rayn_outbound (outbounds and policy groups)
 converts = clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons
 
 # Force SubBridge generic Auto balancer group even if upstream already provides auto-balancers (default: false)

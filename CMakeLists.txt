@@ -180,6 +180,8 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(PythonYamlTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME XrayFidelityTest COMMAND Python3::Interpreter
         ${CMAKE_SOURCE_DIR}/tests/test_xray_fidelity.py $<TARGET_FILE:sub_bridge>)
+    add_test(NAME InternalLinksTest COMMAND Python3::Interpreter
+        ${CMAKE_SOURCE_DIR}/tests/test_internal_links.py $<TARGET_FILE:sub_bridge>)
 endif()
 
 # Ensure test fixtures are copied to build directory for direct binary execution

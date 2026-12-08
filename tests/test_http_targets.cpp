@@ -81,6 +81,15 @@ int main() {
         const auto response = request(target, fixture);
         assert(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert(response.find('\0') == std::string::npos);
+        std::string_view prefix;
+        if (target == "v2rayn") prefix = "v2rayn://vless/";
+        if (target == "throne" || target == "throne_json") prefix = "throne://add/";
+        if (target == "v2rayn_outbound") prefix = "v2rayn://outbound/";
+        if (!prefix.empty()) {
+            assert(response.contains("\r\nContent-Type: text/plain; charset=utf-8\r\n"));
+            const auto body = std::string_view(response).substr(response.find("\r\n\r\n") + 4);
+            assert(body.starts_with(prefix));
+        }
     }
     const auto raw = request("", fixture);
     assert(raw.starts_with("HTTP/1.1 200 OK\r\n"));

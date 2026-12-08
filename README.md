@@ -22,6 +22,8 @@ It parses and normalizes diverse proxy subscription formats and protocols (VLESS
     - `xray-one`: Single consolidated Xray JSON configuration
     - `xray-jsons`: Array of standalone Xray JSON configurations (`[...]`) containing balancers with `burstObservatory` and individual node configs
     - `v2ray`: Base64-encoded V2Ray link list
+    - `v2rayn`, `v2rayn_outbound`: v2rayN internal server links or custom outbound and policy-group links
+    - `throne`, `throne_json`: Throne internal links for editable server profiles or the custom Xray export
   - Full routing rule extraction and conversion between Xray/Sing-box rules and Clash rule sets.
 - **Smart Balancer Handling & Deduplication**:
   - Automatically identifies upstream subscription balancers (e.g. leastPing urltest groups).
@@ -195,7 +197,8 @@ sudo ./sub_bridge --uninstall
 Convert any subscription URL or local file directly into a target configuration:
 ```bash
 # Syntax: ./sub_bridge --convert <target> <url_or_file> [output_file] [--force-balancer]
-# Targets: clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons, v2ray
+# Targets: clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons, v2ray,
+#          v2rayn, throne, throne_json, v2rayn_outbound
 
 # Convert to Clash YAML
 ./sub_bridge --convert clash "https://example.com/sub" clash_config.yaml
@@ -209,6 +212,12 @@ Convert any subscription URL or local file directly into a target configuration:
 # Convert to native Xray JSONs Array ([...])
 ./sub_bridge --convert xray-jsons "https://example.com/sub" xray_configs.json
 
+# Export client-specific internal links
+./sub_bridge --convert v2rayn "https://example.com/sub" v2rayn.txt
+./sub_bridge --convert throne "https://example.com/sub" throne.txt
+./sub_bridge --convert throne_json "https://example.com/sub" throne_json.txt
+./sub_bridge --convert v2rayn_outbound "https://example.com/sub" v2rayn_outbounds.txt
+
 # Force generation of SubBridge Auto balancer group
 ./sub_bridge --convert clash "https://example.com/sub" clash_config.yaml --force-balancer
 ```
@@ -218,6 +227,15 @@ XHTTP VLESS/Trojan links preserve both `mode` and URL-encoded `extra`. In partic
 Finalmask is separate from XHTTP `extra`: Xray JSON stores it in `streamSettings.finalmask`, and VLESS, Trojan, and Hysteria 2 share links carry it as URL-encoded JSON in `fm`. Client support for `fm` varies; use Xray JSON if the client doesn't import it from links.
 
 The converter carries an explicit TLS `allowInsecure` setting to compatible targets; it does not enable it by default. Some Xray versions reject this legacy setting, even when the converter preserves it. If the source uses a certificate pin or another custom verification check that the target cannot carry, conversion does not replace that check with an unverified connection.
+
+#### Client-specific internal links
+
+- `v2rayn` exports v2rayN v4 internal server links (`v2rayn://…`), including typed Hysteria 2 profiles from native Xray sources.
+- `throne` exports editable server profiles (`throne://add/…`), including typed Xray VLESS profiles for Xray-specific settings. `throne_json` retains the previous export behavior, including custom profiles for native Xray outbounds. Both are plain-text link lists, not JSON documents.
+- `v2rayn_outbound` lists policy groups before standalone Xray outbounds. If a standalone server and a group member have the same outbound settings, they share one exported profile. Import the whole list together so group references resolve. Use `--force-balancer` to add an `Auto` group over all exported servers.
+- v2rayN policy groups carry server membership and the closest supported load strategy, not the original routing rules, health probes, or custom strategy settings. Use `xray-jsons` to retain the full upstream Xray balancer configuration.
+
+These are output formats. Use clients with internal-link support, and choose the targets explicitly with `--convert`, in `converts`, or with `/sub?target=…`. They do not change User-Agent auto-detection.
 
 #### Hysteria and Xray JSON output
 

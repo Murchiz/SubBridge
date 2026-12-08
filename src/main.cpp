@@ -605,12 +605,16 @@ void print_help(std::string_view prog_cmd) {
     std::println("  xray-one                          Single consolidated Xray JSON config");
     std::println("  xray-jsons                        Array of individual Xray JSON configs ([...])");
     std::println("  v2ray                             Base64-encoded V2Ray link list");
+    std::println("  v2rayn                            v2rayN internal server links");
+    std::println("  throne                            Throne internal server links");
+    std::println("  throne_json                       Throne internal links with custom Xray profiles");
+    std::println("  v2rayn_outbound                   v2rayN internal Xray outbound and policy-group links");
 }
 
 int run_convert(int argc, char **argv) {
     if (argc < 4) {
         std::println("Usage: sub_bridge --convert <target> <url> [output_file] [--force-balancer]");
-        std::println("Targets: clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons, v2ray");
+        std::println("Use --help to list conversion targets.");
         return 1;
     }
     std::string target = argv[2];
@@ -662,19 +666,7 @@ int run_convert(int argc, char **argv) {
     int exit_code = 1;
     if (success_count > 0) {
         try {
-            if (target == "clash") {
-                out_payload = gen_clash(all_proxies, all_rules, all_balancers, force_balancer);
-            } else if (target == "singbox-pc" || target == "sing-box-pc") {
-                out_payload = gen_singbox(all_proxies, "pc", all_rules, all_balancers, force_balancer);
-            } else if (target == "singbox-android" || target == "sing-box-android") {
-                out_payload = gen_singbox(all_proxies, "android", all_rules, all_balancers, force_balancer);
-            } else if (target == "xray-one" || target == "xray-json" || target == "v2ray-json") {
-                out_payload = gen_xray(all_proxies, "", all_rules);
-            } else if (target == "xray-jsons") {
-                out_payload = gen_xray_jsons(all_proxies, all_balancers, all_rules);
-            } else {
-                out_payload = gen_v2ray(all_proxies);
-            }
+            out_payload = generate_target(target, all_proxies, all_balancers, all_rules, force_balancer);
         } catch (const std::invalid_argument& e) {
             std::println(stderr, "Conversion failed: {}", e.what());
             mem_free(body);

@@ -132,6 +132,8 @@ struct Proxy {
     std::string finalmask{};
     // Native Xray Hysteria stream options that have no lossless generic mapping.
     std::string xray_stream_settings{};
+    // Keep the original outbound for clients that can import it directly.
+    std::string xray_outbound{};
 };
 
 extern Route g_Routes[64];
