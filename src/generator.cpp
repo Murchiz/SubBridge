@@ -6,6 +6,30 @@
 #include <string_view>
 #include <stdexcept>
 
+namespace {
+
+bool is_hysteria2(std::string_view protocol) {
+    return protocol == "hysteria2" || protocol == "hy2";
+}
+
+bool is_hysteria(std::string_view protocol) {
+    return protocol == "hysteria" || is_hysteria2(protocol);
+}
+
+std::string json_alpn(std::string_view alpn) {
+    std::string out = "[";
+    while (!alpn.empty()) {
+        const auto comma = alpn.find(',');
+        if (out.size() > 1) out += ", ";
+        out += std::format("\"{}\"", sanitize_json(alpn.substr(0, comma)));
+        if (comma == std::string_view::npos) break;
+        alpn.remove_prefix(comma + 1);
+    }
+    return out + "]";
+}
+
+} // namespace
+
 std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>& rules, const std::vector<Balancer>& balancers, bool force_balancer) {
     std::string out = "mixed-port: 7890\n"
                       "socks-port: 7891\n"
@@ -24,7 +48,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
                            "    type: {}\n"
                            "    server: {}\n"
                            "    port: {}\n",
-                           s_name, std::string_view(p.protocol), std::string_view(p.server), p.port);
+                           s_name, is_hysteria2(p.protocol) ? "hysteria2" : p.protocol, std::string_view(p.server), p.port);
 
         std::string_view proto = p.protocol;
         if (proto == "vless" || proto == "vmess") {
@@ -46,38 +70,31 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
         } else if (proto == "trojan") {
             out += std::format("    password: {}\n"
                                "    udp: true\n", std::string_view(p.uuid));
-        } else if (proto == "hysteria2") {
-            out += std::format("    password: {}\n", std::string_view(p.uuid));
-            if (p.sni[0]) out += std::format("    sni: {}\n", std::string_view(p.sni));
+        } else if (is_hysteria(proto)) {
+            out += std::format("    {}: {}\n", is_hysteria2(proto) ? "password" : "auth_str", std::string_view(p.uuid));
             if (p.obfs[0]) out += std::format("    obfs: {}\n", std::string_view(p.obfs));
-            if (p.obfs_pass[0]) out += std::format("    obfs-password: {}\n", std::string_view(p.obfs_pass));
+            if (p.obfs_pass[0]) {
+                out += std::format("    {}: {}\n", is_hysteria2(proto) ? "obfs-password" : "obfs-parameter", std::string_view(p.obfs_pass));
+            }
             out += std::format("    up: {}\n"
-                               "    down: {}\n"
-                               "    skip-cert-verify: false\n",
-                               std::string_view(p.up[0] ? p.up : "100 Mbps"),
-                               std::string_view(p.down[0] ? p.down : "100 Mbps"));
-        } else if (proto == "hysteria") {
-            out += std::format("    auth_str: {}\n", std::string_view(p.uuid));
-            if (p.sni[0]) out += std::format("    sni: {}\n", std::string_view(p.sni));
-            if (p.obfs[0]) out += std::format("    obfs: {}\n", std::string_view(p.obfs));
-            if (p.obfs_pass[0]) out += std::format("    obfs-parameter: {}\n", std::string_view(p.obfs_pass));
-            out += std::format("    up: {}\n"
-                               "    down: {}\n"
-                               "    skip-cert-verify: false\n",
+                               "    down: {}\n",
                                std::string_view(p.up[0] ? p.up : "100 Mbps"),
                                std::string_view(p.down[0] ? p.down : "100 Mbps"));
         }
 
         std::string net = p.type;
         if (net == "httpupgrade") net = "ws";
-        if (proto != "hysteria2" && proto != "hysteria" && p.type[0]) {
+        if (!is_hysteria(proto) && p.type[0]) {
             out += std::format("    network: {}\n", net);
         }
 
         std::string_view sec = p.security;
-        if (sec == "tls" || sec == "reality") {
-            out += "    tls: true\n";
-            if (p.sni[0]) out += std::format("    servername: {}\n", std::string_view(p.sni));
+        if (sec == "tls" || sec == "reality" || is_hysteria(proto)) {
+            if (!is_hysteria(proto)) out += "    tls: true\n";
+            if (p.sni[0]) out += std::format("    {}: {}\n", is_hysteria(proto) ? "sni" : "servername", std::string_view(p.sni));
+            if (is_hysteria(proto) || (sec == "tls" && p.allow_insecure.has_value())) {
+                out += std::format("    skip-cert-verify: {}\n", p.allow_insecure.value_or(false));
+            }
             if (p.fp[0]) out += std::format("    client-fingerprint: {}\n", std::string_view(p.fp));
             if (p.alpn[0]) {
                 out += "    alpn:\n";
@@ -443,65 +460,42 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
             if (p.uuid[0]) {
                 outbounds_arr += std::format(",\n      \"password\": \"{}\"", std::string_view(p.uuid));
             }
-            if (proto == "https" || std::string_view(p.security) == "tls") {
-                outbounds_arr += ",\n      \"tls\": {\n        \"enabled\": true";
-                if (p.sni[0]) outbounds_arr += std::format(",\n        \"server_name\": \"{}\"", std::string_view(p.sni));
-                outbounds_arr += "\n      }";
-            }
         } else if (proto == "socks" || proto == "socks5") {
             outbounds_arr += ",\n      \"version\": \"5\"";
             if (p.uuid[0]) {
                 outbounds_arr += std::format(",\n      \"password\": \"{}\"", std::string_view(p.uuid));
             }
-        } else if (proto == "hysteria2" || proto == "hy2") {
-            outbounds_arr += std::format(",\n      \"password\": \"{}\",\n      \"tls\": {{\n        \"enabled\": true", std::string_view(p.uuid));
-            if (p.sni[0]) outbounds_arr += std::format(",\n        \"server_name\": \"{}\"", std::string_view(p.sni));
-            outbounds_arr += "\n      }";
+        } else if (is_hysteria(proto)) {
+            outbounds_arr += std::format(",\n      \"{}\": \"{}\"", is_hysteria2(proto) ? "password" : "auth_str", std::string_view(p.uuid));
             if (p.obfs[0]) {
                 outbounds_arr += std::format(",\n      \"obfs\": {{\n        \"type\": \"{}\"", std::string_view(p.obfs));
                 if (p.obfs_pass[0]) outbounds_arr += std::format(",\n        \"password\": \"{}\"", std::string_view(p.obfs_pass));
                 outbounds_arr += "\n      }";
             }
-        } else if (proto == "hysteria") {
-            outbounds_arr += std::format(",\n      \"auth_str\": \"{}\",\n      \"tls\": {{\n        \"enabled\": true", std::string_view(p.uuid));
-            if (p.sni[0]) outbounds_arr += std::format(",\n        \"server_name\": \"{}\"", std::string_view(p.sni));
-            outbounds_arr += "\n      }";
-            if (p.obfs[0]) {
-                outbounds_arr += std::format(",\n      \"obfs\": {{\n        \"type\": \"{}\"", std::string_view(p.obfs));
-                if (p.obfs_pass[0]) outbounds_arr += std::format(",\n        \"password\": \"{}\"", std::string_view(p.obfs_pass));
-                outbounds_arr += "\n      }";
-            }
-            if (p.up[0]) {
+            if (proto == "hysteria" && p.up[0]) {
                 int up_val = atoi(p.up);
                 if (up_val > 0) outbounds_arr += std::format(",\n      \"up_mbps\": {}", up_val);
             }
-            if (p.down[0]) {
+            if (proto == "hysteria" && p.down[0]) {
                 int down_val = atoi(p.down);
                 if (down_val > 0) outbounds_arr += std::format(",\n      \"down_mbps\": {}", down_val);
             }
         }
 
         std::string_view sec = p.security;
-        if (proto != "hysteria2" && proto != "hy2" && proto != "hysteria" && proto != "http" && proto != "https" && (sec == "tls" || sec == "reality")) {
+        const bool use_reality = sec == "reality" && !is_hysteria(proto) && proto != "http" && proto != "https";
+        if (sec == "tls" || use_reality || is_hysteria(proto) || proto == "https") {
             outbounds_arr += ",\n      \"tls\": {\n        \"enabled\": true";
             if (p.sni[0]) outbounds_arr += std::format(",\n        \"server_name\": \"{}\"", std::string_view(p.sni));
-            if (p.fp[0]) outbounds_arr += std::format(",\n        \"utls\": {{ \"enabled\": true, \"fingerprint\": \"{}\" }}", std::string_view(p.fp));
-            if (p.alpn[0]) {
-                outbounds_arr += ",\n        \"alpn\": [";
-                std::string_view alpn_str = p.alpn;
-                size_t s = 0;
-                bool first_alpn = true;
-                while (s < alpn_str.length()) {
-                    size_t c = alpn_str.find(',', s);
-                    if (c == std::string_view::npos) c = alpn_str.length();
-                    if (!first_alpn) outbounds_arr += ", ";
-                    outbounds_arr += std::format("\"{}\"", alpn_str.substr(s, c - s));
-                    first_alpn = false;
-                    s = c + 1;
-                }
-                outbounds_arr += "]";
+            if (!use_reality && p.allow_insecure.has_value()) {
+                outbounds_arr += std::format(",\n        \"insecure\": {}", *p.allow_insecure);
             }
-            if (sec == "reality") {
+            // sing-box's QUIC path requires standard TLS, not uTLS.
+            if (p.fp[0] && !is_hysteria(proto)) {
+                outbounds_arr += std::format(",\n        \"utls\": {{ \"enabled\": true, \"fingerprint\": \"{}\" }}", sanitize_json(p.fp));
+            }
+            if (p.alpn[0]) outbounds_arr += std::format(",\n        \"alpn\": {}", json_alpn(p.alpn));
+            if (use_reality) {
                 outbounds_arr += std::format(",\n        \"reality\": {{\n          \"enabled\": true,\n          \"public_key\": \"{}\"", std::string_view(p.pbk));
                 if (p.sid[0]) outbounds_arr += std::format(",\n          \"short_id\": \"{}\"", std::string_view(p.sid));
                 outbounds_arr += "\n        }";
@@ -510,7 +504,7 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
         }
 
         std::string_view ptype = p.type;
-        if (proto != "hysteria2" && proto != "hy2" && proto != "hysteria" && p.type[0] && ptype != "tcp") {
+        if (!is_hysteria(proto) && p.type[0] && ptype != "tcp") {
             outbounds_arr += std::format(",\n      \"transport\": {{\n        \"type\": \"{}\"", std::string_view(p.type));
             if (ptype == "ws" || ptype == "httpupgrade" || ptype == "xhttp") {
                 const char* host_val = p.host[0] ? p.host : (p.sni[0] ? p.sni : p.server);
@@ -594,17 +588,17 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
 
 static std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std::string_view indent = "    ") {
     std::string proto = p.protocol;
-    const bool is_hysteria2 = proto == "hy2" || proto == "hysteria2";
+    const bool hy2 = is_hysteria2(proto);
     if (proto == "hysteria") {
         throw std::invalid_argument("Hysteria 1 is not supported by Xray JSON targets; use a Hysteria-capable target.");
     }
-    if (is_hysteria2) proto = "hysteria";
+    if (hy2) proto = "hysteria";
 
     std::string out = std::format("{}{{\n"
                                   "{}  \"tag\": \"{}\",\n"
                                   "{}  \"protocol\": \"{}\",\n", indent, indent, tag, indent, proto);
 
-    if (is_hysteria2) {
+    if (hy2) {
         out += std::format("{}  \"settings\": {{\n"
                            "{}    \"address\": \"{}\",\n"
                            "{}    \"port\": {},\n"
@@ -667,24 +661,28 @@ static std::string format_xray_proxy_outbound(const Proxy& p, std::string_view t
                            "{0}  }}", indent, std::string_view(p.server), p.port);
     }
 
-    if (is_hysteria2 && !p.xray_stream_settings.empty()) {
+    if (hy2 && !p.xray_stream_settings.empty()) {
         out += std::format(",\n{}  \"streamSettings\": {}\n{}}}",
                            indent, p.xray_stream_settings, indent);
         return out;
     }
 
-    std::string net = is_hysteria2 ? "hysteria" : (p.type[0] ? p.type : "tcp");
+    std::string net = hy2 ? "hysteria" : (p.type[0] ? p.type : "tcp");
     if (net == "httpupgrade") net = "ws";
 
     out += std::format(",\n{}  \"streamSettings\": {{\n"
                        "{}    \"network\": \"{}\"", indent, indent, net);
 
-    if (is_hysteria2) {
+    if (!p.finalmask.empty()) {
+        out += std::format(",\n{}    \"finalmask\": {}", indent, p.finalmask);
+    }
+
+    if (hy2) {
         out += std::format(",\n{}    \"hysteriaSettings\": {{\n"
                            "{}      \"version\": 2,\n"
                            "{}      \"auth\": \"{}\"\n"
                            "{}    }}", indent, indent, indent, sanitize_json(p.uuid), indent);
-        if (p.obfs[0]) {
+        if (p.obfs[0] && p.finalmask.empty()) {
             if (std::string_view(p.obfs) != "salamander") {
                 throw std::invalid_argument("Unsupported Hysteria 2 obfuscation for Xray JSON targets.");
             }
@@ -720,7 +718,7 @@ static std::string format_xray_proxy_outbound(const Proxy& p, std::string_view t
         out += std::format("\n{}    }}", indent);
     }
 
-    std::string sec = is_hysteria2 ? "tls" : (p.security[0] ? p.security : "none");
+    std::string sec = hy2 ? "tls" : (p.security[0] ? p.security : "none");
     if (std::string_view(p.protocol) == "https" && sec == "none") sec = "tls";
 
     out += std::format(",\n{}    \"security\": \"{}\"", indent, sec);
@@ -735,21 +733,12 @@ static std::string format_xray_proxy_outbound(const Proxy& p, std::string_view t
     } else if (sec == "tls") {
         out += std::format(",\n{}    \"tlsSettings\": {{\n"
                            "{}      \"serverName\": \"{}\"", indent, indent, std::string_view(p.sni[0] ? p.sni : p.server));
-        if (p.fp[0]) out += std::format(",\n{}      \"fingerprint\": \"{}\"", indent, std::string_view(p.fp));
-        if (p.alpn[0] || is_hysteria2) {
-            out += std::format(",\n{}      \"alpn\": [", indent);
-            std::string_view alpn_str = p.alpn[0] ? p.alpn : "h3";
-            size_t c = 0;
-            bool first_a = true;
-            while (c < alpn_str.length()) {
-                size_t comma = alpn_str.find(',', c);
-                if (comma == std::string_view::npos) comma = alpn_str.length();
-                if (!first_a) out += ", ";
-                out += std::format("\"{}\"", alpn_str.substr(c, comma - c));
-                first_a = false;
-                c = comma + 1;
-            }
-            out += "]";
+        if (p.fp[0]) out += std::format(",\n{}      \"fingerprint\": \"{}\"", indent, sanitize_json(p.fp));
+        if (p.allow_insecure.has_value()) {
+            out += std::format(",\n{}      \"allowInsecure\": {}", indent, *p.allow_insecure);
+        }
+        if (p.alpn[0] || hy2) {
+            out += std::format(",\n{}      \"alpn\": {}", indent, json_alpn(p.alpn[0] ? p.alpn : "h3"));
         }
         out += std::format("\n{}    }}", indent);
     }
@@ -917,6 +906,10 @@ static std::string gen_share_links(const std::vector<Proxy>& proxies) {
 
             if (p.alpn[0]) uri += std::format("alpn={}&", url_encode(p.alpn));
             if (p.extra[0]) uri += std::format("extra={}&", url_encode(p.extra));
+            if (!p.finalmask.empty()) uri += std::format("fm={}&", url_encode(p.finalmask));
+            if (std::string_view(p.security) == "tls" && p.allow_insecure.has_value()) {
+                uri += std::format("allowInsecure={}&", *p.allow_insecure ? 1 : 0);
+            }
             
             if (uri.back() == '&' || uri.back() == '?') uri.pop_back();
             
@@ -930,28 +923,28 @@ static std::string gen_share_links(const std::vector<Proxy>& proxies) {
             out += uri;
         }
         else if (proto == "vmess") {
-            std::string json = std::format("{{\"v\":\"2\",\"ps\":\"{}\",\"add\":\"{}\",\"port\":\"{}\",\"id\":\"{}\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"{}\",\"type\":\"none\",\"host\":\"{}\",\"path\":\"{}\",\"tls\":\"{}\",\"sni\":\"{}\",\"alpn\":\"{}\"}}",
+            std::string json = std::format("{{\"v\":\"2\",\"ps\":\"{}\",\"add\":\"{}\",\"port\":\"{}\",\"id\":\"{}\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"{}\",\"type\":\"none\",\"host\":\"{}\",\"path\":\"{}\",\"tls\":\"{}\",\"sni\":\"{}\",\"alpn\":\"{}\"",
                                            std::string_view(p.name), std::string_view(p.server), p.port, std::string_view(p.uuid), std::string_view(p.type[0] ? p.type : "tcp"),
-                                           std::string_view(p.host), std::string_view(p.path), std::string_view(p.security[0] ? p.security : ""), std::string_view(p.sni), std::string_view(p.alpn));
+                                           std::string_view(p.host), std::string_view(p.path), std::string_view(p.security), std::string_view(p.sni), sanitize_json(p.alpn));
+            if (p.fp[0]) json += std::format(",\"fp\":\"{}\"", sanitize_json(p.fp));
+            if (std::string_view(p.security) == "tls" && p.allow_insecure.has_value()) {
+                json += std::format(",\"insecure\":\"{}\"", *p.allow_insecure ? 1 : 0);
+            }
+            json += "}";
             out += std::format("vmess://{}\n", base64_encode(json));
         }
-        else if (proto == "hysteria2" || proto == "hy2") {
-            std::string uri = std::format("hysteria2://{}@{}:{}?", std::string_view(p.uuid), std::string_view(p.server), p.port);
-            if (p.sni[0]) uri += std::format("sni={}&", std::string_view(p.sni));
-            if (p.obfs[0]) uri += std::format("obfs={}&", std::string_view(p.obfs));
-            if (p.obfs_pass[0]) uri += std::format("obfs-password={}&", std::string_view(p.obfs_pass));
-            if (uri.back() == '&' || uri.back() == '?') uri.pop_back();
-            uri += std::format("#{}\n", url_encode(p.name));
-            out += uri;
-        }
-        else if (proto == "hysteria") {
-            std::string uri = std::format("hysteria://{}@{}:{}?", std::string_view(p.uuid), std::string_view(p.server), p.port);
-            if (p.sni[0]) uri += std::format("peer={}&", std::string_view(p.sni));
-            if (p.obfs[0]) uri += std::format("obfs={}&", std::string_view(p.obfs));
-            if (p.obfs_pass[0]) uri += std::format("obfsParam={}&", std::string_view(p.obfs_pass));
-            if (p.up[0]) uri += std::format("upmbps={}&", std::string_view(p.up));
-            if (p.down[0]) uri += std::format("downmbps={}&", std::string_view(p.down));
-            if (p.alpn[0]) uri += std::format("alpn={}&", std::string_view(p.alpn));
+        else if (is_hysteria(proto)) {
+            const bool hy2 = is_hysteria2(proto);
+            std::string uri = std::format("{}://{}@{}:{}?", hy2 ? "hysteria2" : "hysteria", std::string_view(p.uuid), std::string_view(p.server), p.port);
+            if (p.sni[0]) uri += std::format("{}={}&", hy2 ? "sni" : "peer", url_encode(p.sni));
+            if (p.obfs[0]) uri += std::format("obfs={}&", url_encode(p.obfs));
+            if (p.obfs_pass[0]) uri += std::format("{}={}&", hy2 ? "obfs-password" : "obfsParam", url_encode(p.obfs_pass));
+            if (!hy2 && p.up[0]) uri += std::format("upmbps={}&", std::string_view(p.up));
+            if (!hy2 && p.down[0]) uri += std::format("downmbps={}&", std::string_view(p.down));
+            if (p.alpn[0]) uri += std::format("alpn={}&", url_encode(p.alpn));
+            if (p.fp[0]) uri += std::format("fp={}&", url_encode(p.fp));
+            if (p.allow_insecure.has_value()) uri += std::format("insecure={}&", *p.allow_insecure ? 1 : 0);
+            if (hy2 && !p.finalmask.empty()) uri += std::format("fm={}&", url_encode(p.finalmask));
             if (uri.back() == '&' || uri.back() == '?') uri.pop_back();
             uri += std::format("#{}\n", url_encode(p.name));
             out += uri;

@@ -215,9 +215,15 @@ Convert any subscription URL or local file directly into a target configuration:
 
 XHTTP VLESS/Trojan links preserve both `mode` and URL-encoded `extra`. In particular, `uplinkDataPlacement=header` requires `mode=packet-up`; dropping the mode can cause Xray to reject the resulting configuration.
 
+Finalmask is separate from XHTTP `extra`: Xray JSON stores it in `streamSettings.finalmask`, and VLESS, Trojan, and Hysteria 2 share links carry it as URL-encoded JSON in `fm`. Client support for `fm` varies; use Xray JSON if the client doesn't import it from links.
+
+The converter carries an explicit TLS `allowInsecure` setting to compatible targets; it does not enable it by default. Some Xray versions reject this legacy setting, even when the converter preserves it. If the source uses a certificate pin or another custom verification check that the target cannot carry, conversion does not replace that check with an unverified connection.
+
 #### Hysteria and Xray JSON output
 
-Hysteria 2 nodes use Xray's native `"protocol": "hysteria"` and `"network": "hysteria"`, with `version: 2` in both the outbound settings and `hysteriaSettings`. They are not converted to VLESS. When the source is a native Xray Hysteria 2 outbound, its complete `streamSettings` is retained, including authentication, TLS options, and `finalmask.quicParams`. URI/normalized Hysteria 2 inputs get native settings with TLS and a default `h3` ALPN; Salamander obfuscation is emitted as a UDP finalmask.
+Hysteria 2 nodes use Xray's native `"protocol": "hysteria"` and `"network": "hysteria"`, with `version: 2` in both the outbound settings and `hysteriaSettings`. They are not converted to VLESS. When the source is a native Xray Hysteria 2 outbound, its complete `streamSettings` is retained, including authentication, TLS options, and `finalmask.quicParams`. URI/normalized Hysteria 2 inputs get native TLS settings; the ALPN defaults to `h3` only when none is specified, and Salamander obfuscation supplies a UDP finalmask when there is no explicit `fm`.
+
+Hysteria ALPN is carried into share links, Clash, and sing-box. Client fingerprints (`fp`, not certificate pins) are retained in share links and Xray Hysteria 2 JSON. sing-box Hysteria output does not enable uTLS for QUIC.
 
 This preserves the outbound, not the entire source profile: DNS, inbounds, and routing still follow the selected target's existing generation behavior. Xray-specific settings without share-link equivalents are preserved by JSON output, not guaranteed by link-only output.
 

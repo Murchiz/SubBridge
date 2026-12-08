@@ -28,6 +28,7 @@ typedef unsigned int DWORD;
 #include <string_view>
 #include <vector>
 #include <array>
+#include <optional>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -110,6 +111,7 @@ struct Proxy {
     char uuid[64]{};
     char type[32]{};
     char security[32]{};
+    std::optional<bool> allow_insecure{};
     char sni[128]{};
     char fp[64]{};
     char pbk[128]{};
@@ -126,6 +128,8 @@ struct Proxy {
     char obfs_pass[128]{};
     char up[32]{};
     char down[32]{};
+    // Raw Xray stream-level finalmask object, independent of transport extra.
+    std::string finalmask{};
     // Native Xray Hysteria stream options that have no lossless generic mapping.
     std::string xray_stream_settings{};
 };
