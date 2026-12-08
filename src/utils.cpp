@@ -66,7 +66,7 @@ std::string base64_decode(std::string_view in) {
     return out;
 }
 
-std::string url_decode(std::string_view str) {
+std::string url_decode(std::string_view str, bool plus_as_space) {
     std::string ret;
     ret.reserve(str.size());
     for (size_t i = 0; i < str.length(); ++i) {
@@ -83,7 +83,7 @@ std::string url_decode(std::string_view str) {
             } else {
                 ret += str[i];
             }
-        } else if (str[i] == '+') {
+        } else if (str[i] == '+' && plus_as_space) {
             ret += ' ';
         } else {
             ret += str[i];
@@ -247,6 +247,26 @@ std::string_view json_extract_object(std::string_view json, std::string_view key
     return value.starts_with('{') ? value : std::string_view{};
 }
 
+std::string json_member_string(std::string_view object, std::string_view key) {
+    const auto value = json_extract_member(object, key);
+    return value.starts_with('"') ? decode_json_string(value.substr(1, value.size() - 2)) : "";
+}
+
+std::vector<std::string_view> json_array_items(std::string_view array) {
+    std::vector<std::string_view> items;
+    if (!array.starts_with('[')) return items;
+    array.remove_prefix(1);
+    while (true) {
+        const auto value = json_value_prefix(array);
+        if (value.empty()) break;
+        items.push_back(value);
+        const auto comma = array.find_first_not_of(" \t\r\n", value.data() - array.data() + value.size());
+        if (comma == std::string_view::npos || array[comma] != ',') break;
+        array.remove_prefix(comma + 1);
+    }
+    return items;
+}
+
 int json_extract_int(std::string_view json, std::string_view key) {
     std::string pattern = std::format("\"{}\"", key);
     size_t pos = json.find(pattern);
@@ -273,6 +293,7 @@ std::string sanitize_json(std::string_view str) {
         else if (c == '\n') res += "\\n";
         else if (c == '\r') res += "\\r";
         else if (c == '\t') res += "\\t";
+        else if (static_cast<unsigned char>(c) < 0x20) res += std::format("\\u{:04x}", static_cast<unsigned char>(c));
         else res += c;
     }
     return res;
