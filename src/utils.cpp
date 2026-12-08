@@ -188,43 +188,63 @@ std::string json_extract_string(std::string_view json, std::string_view key) {
     return "";
 }
 
-std::string_view json_extract_object(std::string_view json, std::string_view key) {
-    auto string_end = [&](size_t start) {
+std::string_view json_value_prefix(std::string_view json) {
+    size_t first = json.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    json.remove_prefix(first);
+    auto string_end = [&](size_t start) -> size_t {
         for (size_t i = start + 1; i < json.size(); ++i) {
             if (json[i] == '\\') ++i;
             else if (json[i] == '"') return i;
         }
         return std::string_view::npos;
     };
-    int depth = 0;
+    if (json.front() == '"') {
+        size_t end = string_end(0);
+        return end == std::string_view::npos ? std::string_view{} : json.substr(0, end + 1);
+    }
+    if (json.front() != '{' && json.front() != '[') {
+        return json.substr(0, json.find_first_of(" \t\r\n,]}:"));
+    }
+
+    std::string closing;
     for (size_t i = 0; i < json.size(); ++i) {
-        if (json[i] == '{') ++depth;
-        else if (json[i] == '}') --depth;
+        if (json[i] == '{') closing += '}';
+        else if (json[i] == '[') closing += ']';
         else if (json[i] == '"') {
-            const size_t end = string_end(i);
-            if (end == std::string_view::npos) return {};
-            if (depth == 1 && json.substr(i + 1, end - i - 1) == key) {
-                size_t start = json.find_first_not_of(" \t\r\n", end + 1);
-                if (start != std::string_view::npos && json[start] == ':') {
-                    start = json.find_first_not_of(" \t\r\n", start + 1);
-                    if (start == std::string_view::npos || json[start] != '{') return {};
-                    int object_depth = 0;
-                    for (size_t j = start; j < json.size(); ++j) {
-                        if (json[j] == '"') {
-                            j = string_end(j);
-                            if (j == std::string_view::npos) return {};
-                        } else if (json[j] == '{') ++object_depth;
-                        else if (json[j] == '}' && --object_depth == 0) {
-                            return json.substr(start, j - start + 1);
-                        }
-                    }
-                    return {};
-                }
-            }
-            i = end;
+            i = string_end(i);
+            if (i == std::string_view::npos) return {};
+        } else if (json[i] == '}' || json[i] == ']') {
+            if (json[i] != closing.back()) return {};
+            closing.pop_back();
+            if (closing.empty()) return json.substr(0, i + 1);
         }
     }
     return {};
+}
+
+std::string_view json_extract_member(std::string_view json, std::string_view key) {
+    auto pos = json.find_first_not_of(" \t\r\n");
+    if (pos == std::string_view::npos || json[pos] != '{') return {};
+    json.remove_prefix(pos + 1);
+    while (true) {
+        const auto name = json_value_prefix(json);
+        if (!name.starts_with('"')) return {};
+        pos = json.find_first_not_of(" \t\r\n", name.data() - json.data() + name.size());
+        if (pos == std::string_view::npos || json[pos] != ':') return {};
+        json.remove_prefix(pos + 1);
+        const auto value = json_value_prefix(json);
+        if (value.empty()) return {};
+        if (name.substr(1, name.size() - 2) == key) return value;
+        pos = json.find_first_not_of(" \t\r\n", value.data() - json.data() + value.size());
+        if (pos == std::string_view::npos || json[pos] != ',') return {};
+        json.remove_prefix(pos + 1);
+    }
+}
+
+std::string_view json_extract_object(std::string_view json, std::string_view key) {
+    auto value = json_extract_member(json, key);
+    return value.starts_with('{') ? value : std::string_view{};
 }
 
 int json_extract_int(std::string_view json, std::string_view key) {
