@@ -74,28 +74,56 @@ jobs:
       - name: Install benchmark dependencies
         run: python -m pip install "psutil>=5.9"
 
+      - name: Checkout PR base for paired benchmarks
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: benchmark-base
+          persist-credentials: false
+
+      - name: Build baseline with the same toolchain
+        if: github.event_name == 'pull_request'
+        working-directory: benchmark-base
+        run: |
+          cmake --preset ci
+          cmake --build --preset ci --target bridge_bench
+
       - name: Benchmark conversion time, memory and CPU
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           exe=build/ci/bridge_bench
           if [[ "$RUNNER_OS" == Windows ]]; then exe+=.exe; fi
+          mkdir reports
+          options=(--runs 5)
+          if [[ -n "$BASE_SHA" ]]; then
+            options=(--runs 17 --baseline "benchmark-base/$exe")
+          fi
           {
             echo "## Conversion benchmarks ($RUNNER_OS)"
-            echo "Five timing runs, 2 s per load phase. Shared-runner results are informational."
+            echo "Revision: $GITHUB_SHA. Two seconds per HTTP phase on the current build."
+            if [[ -n "$BASE_SHA" ]]; then
+              echo "Base: $BASE_SHA. 17 native timing pairs. Regression warnings are non-blocking."
+            fi
             for target in v2ray clash singbox-pc xray-one; do
-              echo "### $target"
-              echo '```text'
-              python tests/benchmark.py "$exe" --target "$target" --runs 5 --seconds 2
-              echo '```'
+              for workload in vless mixed; do
+                echo "### $target / $workload"
+                echo '```text'
+                python tests/benchmark.py "$exe" --target "$target" --workload "$workload" \
+                  "${options[@]}" --seconds 2 --json "reports/$target-$workload.json"
+                echo '```'
+              done
             done
-          } > benchmark.md
-          tee -a "$GITHUB_STEP_SUMMARY" < benchmark.md
+          } > reports/benchmark.md
+          tee -a "$GITHUB_STEP_SUMMARY" < reports/benchmark.md
 
       - name: Upload benchmark report
         uses: actions/upload-artifact@v7
         with:
           name: benchmarks-${{ matrix.os }}
-          path: benchmark.md
+          path: reports/
           if-no-files-found: error
 
       - name: Show sccache stats
