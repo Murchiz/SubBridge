@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/select.h>
 #include <signal.h>
+#include <atomic>
 #include <climits>
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -34,6 +35,7 @@ typedef unsigned int DWORD;
 #include <format>
 #include <print>
 #include <utility>
+#include <memory>
 
 inline constexpr const char* SVC_NAME = "SubBridge";
 inline constexpr const char* SVC_DISPLAY = "Subscription Converter Bridge";
@@ -63,6 +65,8 @@ struct SubMetadata {
     std::vector<SubscriptionParameter> parameters{};
 };
 
+struct UpstreamCache;
+
 struct Route {
     int local_port{0};
     int is_convert{0};
@@ -76,6 +80,7 @@ struct Route {
     int is_subconverter{0};
     char user_agents[8][128]{};
     int force_balancer{0};
+    std::shared_ptr<UpstreamCache> cache;
     // Remove upstream Happ / INCY app-management parameters (config.ini).
     bool strip_happ{false};
     bool strip_incy{false};
@@ -144,7 +149,9 @@ extern SERVICE_STATUS g_Svc;
 extern SERVICE_STATUS_HANDLE g_SvcH;
 extern HANDLE g_Stop;
 #else
-extern volatile sig_atomic_t g_Stop;
+// Set from both a signal handler and (in the loopback harness) a control thread.
+static_assert(std::atomic<bool>::is_always_lock_free);
+extern std::atomic<bool> g_Stop;
 #endif
 extern int g_IsCon;
 extern char g_ExeDir[MAX_PATH];

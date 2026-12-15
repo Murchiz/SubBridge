@@ -21,11 +21,15 @@
 # Display name for this profile / route
 name = MyProxyBundle
 
-# Base listening port on 127.0.0.1
+# Base listening port (all IPv4 interfaces; restrict access to trusted clients)
 port = 25501
 
 # Enable/disable device HWID header injection when fetching upstream URLs (true/false)
 hwid = false
+
+# Cache raw upstream responses and headers in memory for this many seconds.
+# 0 disables caching. Converted ports reuse the same upstream responses.
+cache_seconds = 0
 
 # Upstream subscription URLs (up to 8 links per section: link1..link8 or link)
 link1 = https://example.com/api/v1/client/subscribe?token=example_token_1

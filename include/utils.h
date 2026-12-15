@@ -19,11 +19,3 @@ int json_extract_int(std::string_view json, std::string_view key);
 std::string sanitize_json(std::string_view str);
 std::string decode_json_string(std::string_view str);
 std::vector<std::string> json_extract_string_array(std::string_view json, std::string_view key);
-
-inline void* mem_alloc(size_t sz) {
-    return std::malloc(sz);
-}
-
-inline void mem_free(void* ptr) {
-    std::free(ptr);
-}

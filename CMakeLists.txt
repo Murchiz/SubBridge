@@ -78,15 +78,27 @@ else()
     endif()
 endif()
 
-set(SOURCES
+find_package(Threads REQUIRED)
+add_library(bridge_core STATIC
     src/globals.cpp
     src/utils.cpp
+    src/conversion.cpp
     src/parser.cpp
+    src/parsers/uri.cpp
+    src/parsers/clash.cpp
+    src/parsers/xray.cpp
     src/generator.cpp
+    src/generators/clash.cpp
+    src/generators/singbox.cpp
+    src/generators/xray.cpp
+    src/generators/v2ray.cpp
+    src/generators/v2rayn.cpp
+    src/generators/throne.cpp
     src/server.cpp
     src/subscription_params.cpp
-    src/main.cpp
 )
+target_link_libraries(bridge_core PUBLIC Threads::Threads)
+set(SOURCES src/main.cpp)
 
 if(WIN32)
     configure_file(
@@ -98,65 +110,38 @@ if(WIN32)
 endif()
 
 add_executable(sub_bridge ${SOURCES})
+target_link_libraries(sub_bridge PRIVATE bridge_core)
+add_executable(bridge_bench tests/benchmark.cpp)
+target_link_libraries(bridge_bench PRIVATE bridge_core)
+if(WIN32)
+    target_link_libraries(bridge_bench PRIVATE psapi)
+endif()
 
 # Testing
 enable_testing()
 
 # Parser test
-set(TEST_SOURCES_PARSER
-    tests/test_parser.cpp
-    src/globals.cpp
-    src/utils.cpp
-    src/parser.cpp
-    src/generator.cpp
-)
-add_executable(test_parser ${TEST_SOURCES_PARSER})
+add_executable(test_parser tests/test_parser.cpp)
 add_test(NAME ParserTest COMMAND test_parser)
 set_tests_properties(ParserTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # Xray generation and transport regression tests
-add_executable(test_xray
-    tests/test_xray.cpp
-    src/globals.cpp
-    src/utils.cpp
-    src/parser.cpp
-    src/generator.cpp
-)
+add_executable(test_xray tests/test_xray.cpp)
 add_test(NAME XrayTest COMMAND test_xray)
 set_tests_properties(XrayTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # YAML test
-set(TEST_SOURCES_YAML
-    tests/test_yaml.cpp
-    src/globals.cpp
-    src/utils.cpp
-    src/parser.cpp
-    src/generator.cpp
-)
-add_executable(test_yaml ${TEST_SOURCES_YAML})
+add_executable(test_yaml tests/test_yaml.cpp)
 add_test(NAME YamlTest COMMAND test_yaml)
 set_tests_properties(YamlTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # happ.ini / incy.ini parameter handling
-add_executable(test_subscription_params
-    tests/test_subscription_params.cpp
-    src/globals.cpp
-    src/utils.cpp
-    src/subscription_params.cpp
-)
+add_executable(test_subscription_params tests/test_subscription_params.cpp)
 add_test(NAME SubscriptionParamsTest COMMAND test_subscription_params
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/subscription_params)
 
 if(UNIX)
-    add_executable(test_http_targets
-        tests/test_http_targets.cpp
-        src/globals.cpp
-        src/utils.cpp
-        src/parser.cpp
-        src/generator.cpp
-        src/server.cpp
-        src/subscription_params.cpp
-    )
+    add_executable(test_http_targets tests/test_http_targets.cpp)
     add_test(NAME HttpTargetTest COMMAND test_http_targets)
     set_tests_properties(HttpTargetTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
@@ -166,6 +151,7 @@ foreach(test_target IN ITEMS test_parser test_xray test_yaml test_subscription_p
     if(NOT TARGET ${test_target})
         continue()
     endif()
+    target_link_libraries(${test_target} PRIVATE bridge_core)
     if(MSVC)
         target_compile_options(${test_target} PRIVATE /UNDEBUG)
     else()
@@ -176,6 +162,8 @@ endforeach()
 # Python YAML test (run via custom test command using python)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME ConversionTest COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/test_conversion.py
+        $<TARGET_FILE:sub_bridge> $<TARGET_FILE:bridge_bench>)
     add_test(NAME PythonYamlTest COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/test_yaml.py)
     set_tests_properties(PythonYamlTest PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME XrayFidelityTest COMMAND Python3::Interpreter
