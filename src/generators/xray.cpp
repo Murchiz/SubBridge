@@ -2,7 +2,7 @@
 
 static void append_xray_outbound(std::string& out, const Proxy& p, std::string_view tag,
                                  std::string_view indent, bool flat_vless = false) {
-    std::string proto = p.protocol;
+    std::string_view proto = p.protocol;
     const bool hy2 = is_hysteria2(proto);
     if (proto == "hysteria") {
         throw std::invalid_argument("Hysteria 1 is not supported by Xray JSON targets; use a Hysteria-capable target.");
@@ -12,9 +12,22 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
     else if (proto == "https") proto = "http";
     else if (proto == "socks5") proto = "socks";
 
-    std::format_to(std::back_inserter(out), "{}{{\n"
-                                  "{}  \"tag\": \"{}\",\n"
-                                  "{}  \"protocol\": \"{}\",\n", indent, indent, tag, indent, proto);
+    auto line = [&](std::string_view text) {
+        out += '\n';
+        out += indent;
+        out += text;
+    };
+    auto field = [&](std::string_view prefix, std::string_view value) {
+        line(prefix);
+        append_json_string(out, value);
+    };
+    out += indent;
+    out += '{';
+    line("  \"tag\": \"");
+    out += tag; // Already escaped by the caller.
+    out += "\",";
+    field("  \"protocol\": ", proto);
+    out += ",\n";
 
     if (hy2) {
         out += std::format("{}  \"settings\": {{\n"
@@ -31,15 +44,18 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
         if (p.flow[0]) out += std::format(", \"flow\": \"{}\"", sanitize_json(p.flow));
         out += "}";
     } else if (proto == "vless" || proto == "vmess") {
-        std::format_to(std::back_inserter(out), "{}  \"settings\": {{\n"
-                           "{}    \"vnext\": [\n"
-                           "{}      {{\n"
-                           "{}        \"address\": \"{}\",\n"
-                           "{}        \"port\": {},\n"
-                           "{}        \"users\": [\n"
-                           "{}          {{\n"
-                           "{}            \"id\": \"{}\"",
-                           indent, indent, indent, indent, sanitize_json(p.server), indent, p.port, indent, indent, indent, sanitize_json(p.uuid));
+        out += indent;
+        out += "  \"settings\": {";
+        line("    \"vnext\": [");
+        line("      {");
+        field("        \"address\": ", p.server);
+        out += ',';
+        line("        \"port\": ");
+        out += std::to_string(p.port);
+        out += ',';
+        line("        \"users\": [");
+        line("          {");
+        field("            \"id\": ", p.uuid);
         if (proto == "vless") {
             out += ",\n";
             out += indent;
@@ -51,11 +67,11 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
             out += std::format(",\n{}            \"alterId\": {},\n{}            \"security\": \"{}\"",
                                indent, alt, indent, sanitize_json(cipher_or(p, "auto")));
         }
-        out += std::format("\n{}          }}\n"
-                           "{}        ]\n"
-                           "{}      }}\n"
-                           "{}    ]\n"
-                           "{}  }}", indent, indent, indent, indent, indent);
+        line("          }");
+        line("        ]");
+        line("      }");
+        line("    ]");
+        line("  }");
     } else if (proto == "trojan") {
         out += std::format("{}  \"settings\": {{\n"
                            "{}    \"servers\": [\n"
@@ -106,11 +122,12 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
         }
     }
 
-    std::string net = hy2 ? "hysteria" : (p.type[0] ? p.type : "tcp");
+    std::string_view net = hy2 ? "hysteria" : (p.type[0] ? p.type : "tcp");
     if (flat_vless && net == "tcp") net = "raw";
 
-    out += std::format(",\n{}  \"streamSettings\": {{\n"
-                       "{}    \"network\": \"{}\"", indent, indent, sanitize_json(net));
+    out += ',';
+    line("  \"streamSettings\": {");
+    field("    \"network\": ", net);
 
     if (!p.finalmask.empty()) {
         out += std::format(",\n{}    \"finalmask\": {}", indent, p.finalmask);
@@ -129,16 +146,18 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
                                "\"settings\": {{\"password\": \"{}\"}}}}]}}", indent, sanitize_json(p.obfs_pass));
         }
     } else if (net == "tcp") {
-        out += std::format(",\n{}    \"tcpSettings\": {{}}", indent);
+        out += ',';
+        line("    \"tcpSettings\": {}");
     } else if (net == "ws" || net == "httpupgrade") {
-        out += std::format(",\n{}    \"{}Settings\": {{\n"
-                           "{}      \"path\": \"{}\"", indent, net, indent, sanitize_json(p.path[0] ? p.path : "/"));
+        out += ',';
+        line(net == "ws" ? "    \"wsSettings\": {" : "    \"httpupgradeSettings\": {");
+        field("      \"path\": ", p.path[0] ? p.path : "/");
         if (p.host[0] || p.sni[0]) {
             const auto host = sanitize_json(p.host[0] ? p.host : p.sni);
             if (net == "ws") out += std::format(",\n{}      \"headers\": {{ \"Host\": \"{}\" }}", indent, host);
             else out += std::format(",\n{}      \"host\": \"{}\"", indent, host);
         }
-        out += std::format("\n{}    }}", indent);
+        line("    }");
     } else if (net == "grpc") {
         out += std::format(",\n{}    \"grpcSettings\": {{\n"
                            "{}      \"serviceName\": \"{}\",\n"
@@ -161,10 +180,11 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
         out += std::format("\n{}    }}", indent);
     }
 
-    std::string sec = hy2 ? "tls" : (p.security[0] ? p.security : "none");
+    std::string_view sec = hy2 ? "tls" : (p.security[0] ? p.security : "none");
     if (std::string_view(p.protocol) == "https" && sec == "none") sec = "tls";
 
-    out += std::format(",\n{}    \"security\": \"{}\"", indent, sanitize_json(sec));
+    out += ',';
+    field("    \"security\": ", sec);
     if (sec == "reality") {
         out += std::format(",\n{}    \"realitySettings\": {{\n"
                            "{}      \"serverName\": \"{}\",\n"
@@ -175,8 +195,9 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
         if (p.fp[0]) out += std::format(",\n{}      \"fingerprint\": \"{}\"", indent, sanitize_json(p.fp));
         out += std::format("\n{}    }}", indent);
     } else if (sec == "tls") {
-        out += std::format(",\n{}    \"tlsSettings\": {{\n"
-                           "{}      \"serverName\": \"{}\"", indent, indent, sanitize_json(p.sni[0] ? p.sni : p.server));
+        out += ',';
+        line("    \"tlsSettings\": {");
+        field("      \"serverName\": ", p.sni[0] ? p.sni : p.server);
         if (p.fp[0]) out += std::format(",\n{}      \"fingerprint\": \"{}\"", indent, sanitize_json(p.fp));
         if (p.allow_insecure.has_value()) {
             out += std::format(",\n{}      \"allowInsecure\": {}", indent, *p.allow_insecure);
@@ -184,10 +205,11 @@ static void append_xray_outbound(std::string& out, const Proxy& p, std::string_v
         if (p.alpn[0] || hy2) {
             out += std::format(",\n{}      \"alpn\": {}", indent, json_alpn(p.alpn[0] ? p.alpn : "h3"));
         }
-        out += std::format("\n{}    }}", indent);
+        line("    }");
     }
 
-    out += std::format("\n{}  }}\n{}}}", indent, indent);
+    line("  }");
+    line("}");
 }
 
 std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std::string_view indent,

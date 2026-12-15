@@ -11,6 +11,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from benchmark_cases import compare, fixture
 from loopback import server
 
 
@@ -18,6 +19,20 @@ def main(executable, bench):
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "nodes.txt"
         output = Path(folder) / "result"
+
+        # CI compares 17 pairs. A single outlier must not trigger an alert.
+        base = [1.0] * 17
+        assert not compare(base, [1.1] * 16 + [20])[2]
+        assert not compare(base, [1.2] * 15 + [1, 1])[2]
+        assert compare(base, [1.2] * 16 + [1])[2]
+        assert len(fixture(10000, "mixed")) <= 2**21
+        source.write_bytes(fixture(7, "mixed"))
+        subprocess.run([executable, "--convert", "xray-one", source, output], check=True)
+        nodes = json.loads(output.read_bytes())["outbounds"][:7]
+        assert [node["protocol"] for node in nodes] == [
+            "vless", "vmess", "trojan", "shadowsocks", "hysteria", "vless", "vless"]
+        assert nodes[5]["streamSettings"]["security"] == "reality"
+        assert nodes[6]["streamSettings"]["xhttpSettings"]["extra"]["noSSEHeader"] is True
 
         def convert(success=True, destination=output):
             result = subprocess.run([executable, "--convert", "v2ray", source, destination],
