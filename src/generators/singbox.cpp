@@ -179,30 +179,29 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
                                   "  \"inbounds\": [{{\"mtu\":9000,\"tag\":\"tun-in\",\"type\":\"tun\",\"stack\":\"mixed\",\"auto_route\":true,\"strict_route\":true,\"address\":[\"172.19.0.1/30\",\"fdfe:dcba:9876::1/126\"],\"endpoint_independent_nat\":true}},{{\"tag\":\"mixed-in\",\"type\":\"mixed\",\"users\":[],\"listen\":\"127.0.0.1\",\"listen_port\":2412,\"set_system_proxy\":false}}],\n"
                                   "  \"outbounds\": [\n",
                                   sing_rules, route_extra, rule_set_json);
-    std::string proxy_tags;
     std::string outbounds_arr;
+    outbounds_arr.reserve(proxies.size() * 368);
     std::vector<std::string> valid_proxy_names;
+    valid_proxy_names.reserve(proxies.size());
     bool first = true;
     for (size_t i = 0; i < proxies.size(); i++) {
         const auto& p = proxies[i];
         if (!p.protocol[0]) continue;
         if (std::string_view(p.type) == "xhttp") continue; // Sing-box does not support xhttp
 
-        std::string s_name = sanitize_json(p.name);
-        valid_proxy_names.push_back(s_name);
-        proxy_tags += std::format("\"{}\",", s_name);
+        const auto& s_name = valid_proxy_names.emplace_back(sanitize_json(p.name));
 
         if (!first) outbounds_arr += ",\n";
         first = false;
 
-        std::string sb_type = p.protocol;
+        std::string_view sb_type = p.protocol;
         if (sb_type == "https") sb_type = "http";
         else if (sb_type == "ss") sb_type = "shadowsocks";
         else if (sb_type == "socks5") sb_type = "socks";
         else if (sb_type == "hy2") sb_type = "hysteria2";
 
         outbounds_arr += "    {\n";
-        outbounds_arr += std::format("      \"type\": \"{}\",\n"
+        std::format_to(std::back_inserter(outbounds_arr), "      \"type\": \"{}\",\n"
                                      "      \"tag\": \"{}\",\n"
                                      "      \"server\": \"{}\",\n"
                                      "      \"server_port\": {}",
@@ -210,10 +209,11 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
 
         std::string_view proto = p.protocol;
         if (proto == "vless" || proto == "vmess") {
-            outbounds_arr += std::format(",\n      \"uuid\": {}", json_quote(p.uuid));
+            outbounds_arr += ",\n      \"uuid\": ";
+            append_json_string(outbounds_arr, p.uuid);
             if (proto == "vmess") {
                 outbounds_arr += std::format(",\n      \"security\": {},\n      \"alter_id\": {}",
-                                             json_quote(p.cipher[0] ? p.cipher : "auto"), vmess_alter_id(p));
+                                             json_quote(cipher_or(p, "auto")), vmess_alter_id(p));
             }
             if (proto == "vless" && p.flow[0]) {
                 outbounds_arr += std::format(",\n      \"flow\": {}", json_quote(p.flow));
@@ -222,7 +222,7 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
             outbounds_arr += std::format(",\n      \"password\": {}", json_quote(p.uuid));
         } else if (proto == "shadowsocks" || proto == "ss") {
             outbounds_arr += std::format(",\n      \"method\": \"{}\",\n      \"password\": \"{}\"",
-                                         sanitize_json(p.cipher[0] ? p.cipher : "aes-128-gcm"), sanitize_json(p.uuid));
+                                         sanitize_json(cipher_or(p, "aes-128-gcm")), sanitize_json(p.uuid));
         } else if (proto == "http" || proto == "https") {
             if (p.uuid[0]) {
                 outbounds_arr += std::format(",\n      \"password\": {}", json_quote(p.uuid));
@@ -236,7 +236,7 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
             outbounds_arr += std::format(",\n      \"{}\": {}", is_hysteria2(proto) ? "password" : "auth_str", json_quote(p.uuid));
             if (p.obfs[0]) {
                 outbounds_arr += std::format(",\n      \"obfs\": {{\n        \"type\": {}", json_quote(p.obfs));
-                if (p.obfs_pass[0]) outbounds_arr += std::format(",\n        \"password\": {}", json_quote(p.obfs_pass));
+                if (!p.obfs_pass.empty()) outbounds_arr += std::format(",\n        \"password\": {}", json_quote(p.obfs_pass));
                 outbounds_arr += "\n      }";
             }
             if (proto == "hysteria" && p.up[0]) {
@@ -272,13 +272,17 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
 
         std::string_view ptype = p.type;
         if (!is_hysteria(proto) && p.type[0] && ptype != "tcp") {
-            outbounds_arr += std::format(",\n      \"transport\": {{\n        \"type\": {}", json_quote(p.type));
+            outbounds_arr += ",\n      \"transport\": {\n        \"type\": ";
+            append_json_string(outbounds_arr, p.type);
             if (ptype == "ws" || ptype == "httpupgrade" || ptype == "xhttp") {
                 const char* host_val = p.host[0] ? p.host : (p.sni[0] ? p.sni : p.server);
-                outbounds_arr += std::format(",\n        \"path\": \"{}\",\n        \"headers\": {{ \"Host\": \"{}\" }}",
-                                             sanitize_json(p.path[0] ? p.path : "/"), sanitize_json(host_val));
-                if (ptype == "xhttp" && p.extra[0]) {
-                    outbounds_arr += std::format(",\n        \"extra\": {}", std::string_view(p.extra));
+                outbounds_arr += ",\n        \"path\": ";
+                append_json_string(outbounds_arr, p.path[0] ? p.path : "/");
+                outbounds_arr += ",\n        \"headers\": { \"Host\": ";
+                append_json_string(outbounds_arr, host_val);
+                outbounds_arr += " }";
+                if (ptype == "xhttp" && !p.extra.empty()) {
+                    outbounds_arr += std::format(",\n        \"extra\": {}", p.extra);
                 }
             } else if (ptype == "grpc") {
                 outbounds_arr += std::format(",\n        \"service_name\": {}", json_quote(p.path));
@@ -321,13 +325,21 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
         }
     }
 
+    std::string members;
+    members.reserve(valid_proxy_names.size() * 12);
     for (const auto& vpn : valid_proxy_names) {
-        selector_outbounds += std::format("\"{}\", ", vpn);
+        if (!members.empty()) members += ", ";
+        members += '"';
+        members += vpn;
+        members += '"';
     }
-    if (!selector_outbounds.empty() && selector_outbounds.ends_with(", ")) {
+    if (!members.empty()) selector_outbounds += members;
+    else if (selector_outbounds.ends_with(", ")) {
         selector_outbounds.resize(selector_outbounds.size() - 2);
     }
 
+    out.reserve(out.size() + outbounds_arr.size() + selector_outbounds.size() +
+                balancer_outbounds.size() + (add_our ? members.size() : 0) + 384);
     if (!selector_outbounds.empty()) {
         out += std::format("    {{\n      \"type\": \"selector\",\n      \"tag\": \"Proxy\",\n      \"outbounds\": [{}]\n    }},\n",
                            selector_outbounds);
@@ -335,19 +347,15 @@ std::string gen_singbox(const std::vector<Proxy>& proxies, std::string_view plat
             out += balancer_outbounds;
         }
         if (add_our && !valid_proxy_names.empty()) {
-            std::string auto_members;
-            for (size_t k = 0; k < valid_proxy_names.size(); k++) {
-                if (k > 0) auto_members += ", ";
-                auto_members += std::format("\"{}\"", valid_proxy_names[k]);
-            }
             out += std::format("    {{\n      \"type\": \"urltest\",\n      \"tag\": \"Auto\",\n      \"outbounds\": [{}]\n    }},\n",
-                               auto_members);
+                               members);
         }
     }
 
     out += "    {\n      \"tag\": \"direct\",\n      \"type\": \"direct\"\n    }";
     if (!outbounds_arr.empty()) {
-        out += ",\n" + outbounds_arr;
+        out += ",\n";
+        out += outbounds_arr;
     }
     out += "\n  ]\n}\n";
     return out;

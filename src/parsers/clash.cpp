@@ -110,7 +110,7 @@ static Proxy parse_clash_node(std::string_view node_str) {
     std::string cipher = yaml_get_val(node_str, "cipher");
     if (cipher.empty()) cipher = yaml_get_val(node_str, "method");
     if (cipher.empty()) cipher = yaml_get_val(node_str, "encryption");
-    safe_strncpy(p.cipher, cipher.c_str());
+    p.cipher = std::move(cipher);
     if (proto == "vmess") safe_strncpy(p.alterId, yaml_get_val(node_str, "alterId").c_str());
 
     std::string net = yaml_get_val(node_str, "network");
@@ -147,11 +147,11 @@ static Proxy parse_clash_node(std::string_view node_str) {
     if (fp.empty()) fp = yaml_get_val(node_str, "fp");
     safe_strncpy(p.fp, fp.c_str());
 
-    std::string pbk = yaml_get_val(node_str, "public-key");
+    auto& pbk = p.pbk;
+    pbk = yaml_get_val(node_str, "public-key");
     if (pbk.empty()) pbk = yaml_get_val(node_str, "publicKey");
     if (pbk.empty()) pbk = yaml_get_val(node_str, "public_key");
     if (pbk.empty()) pbk = yaml_get_val(node_str, "pbk");
-    safe_strncpy(p.pbk, pbk.c_str());
 
     std::string sid = yaml_get_val(node_str, "short-id");
     if (sid.empty()) sid = yaml_get_val(node_str, "shortId");
@@ -194,7 +194,7 @@ static Proxy parse_clash_node(std::string_view node_str) {
     if (obfs_pass.empty()) obfs_pass = yaml_get_val(node_str, "obfs-parameter");
     if (obfs_pass.empty()) obfs_pass = yaml_get_val(node_str, "obfsParam");
     if (obfs_pass.empty()) obfs_pass = yaml_get_val(node_str, "plugin-opts");
-    safe_strncpy(p.obfs_pass, obfs_pass.c_str());
+    p.obfs_pass = std::move(obfs_pass);
 
     std::string up = yaml_get_val(node_str, "up");
     if (up.empty()) up = yaml_get_val(node_str, "up_mbps");
@@ -307,7 +307,7 @@ std::vector<Proxy> parse_clash_yaml(std::string_view yaml) {
         std::string_view node_str = block.substr(node_start, next_node_start - node_start);
         Proxy p = parse_clash_node(node_str);
         if (p.protocol[0]) {
-            proxies.push_back(p);
+            proxies.push_back(std::move(p));
         }
 
         if (next_name_pos == std::string_view::npos) break;

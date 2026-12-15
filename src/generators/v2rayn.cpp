@@ -20,6 +20,7 @@ void append_v2rayn_outbound(std::string& out, std::string_view id, std::string_v
 
 std::string gen_v2rayn(const std::vector<Proxy>& proxies) {
     std::string out;
+    out.reserve(proxies.size() * 512);
     for (size_t i = 0; i < proxies.size(); ++i) {
         const auto& p = proxies[i];
         const auto type = v2rayn_type(p.protocol);
@@ -62,12 +63,12 @@ std::string gen_v2rayn(const std::vector<Proxy>& proxies) {
         std::string protocol = "{", transport = "{";
         if (type.name == "vless") {
             add_json_string(protocol, "Flow", p.flow);
-            add_json_string(protocol, "VlessEncryption", p.cipher[0] ? p.cipher : "none");
+            add_json_string(protocol, "VlessEncryption", cipher_or(p, "none"));
         } else if (type.name == "vmess") {
             add_json_string(protocol, "AlterId", p.alterId[0] ? p.alterId : "0");
-            add_json_string(protocol, "VmessSecurity", p.cipher[0] ? p.cipher : "auto");
+            add_json_string(protocol, "VmessSecurity", cipher_or(p, "auto"));
         } else if (type.name == "shadowsocks") {
-            add_json_string(protocol, "SsMethod", p.cipher[0] ? p.cipher : "aes-128-gcm");
+            add_json_string(protocol, "SsMethod", cipher_or(p, "aes-128-gcm"));
         } else if (hy2) {
             const auto obfs = hysteria2_obfs(p);
             if (obfs.type == "salamander" || obfs.type == "gecko") {

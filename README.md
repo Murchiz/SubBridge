@@ -303,7 +303,9 @@ After a Release build, run the benchmark driver (use `bridge_bench.exe` on Windo
 uv run --script tests/benchmark.py build/release/bridge_bench
 ```
 
-Alternatively, run `python tests/benchmark.py build/release/bridge_bench` with Python 3.9+ and `psutil` installed. Only the benchmark driver needs `psutil`. Use `--target clash`, `--target singbox-pc` or the default `v2ray`; `--runs 5` and `--seconds 5` control repetitions and sampling duration per phase.
+Alternatively, run `python tests/benchmark.py build/release/bridge_bench` with Python 3.9+ and `psutil` installed. Only the benchmark driver needs `psutil`. Use `--target clash`, `--target singbox-pc`, `--target xray-one` (Xray JSON) or the default `v2ray` (share links); `--runs 5` and `--seconds 5` control repetitions and sampling duration per phase.
+
+GitHub Actions runs all four targets after CTest on Windows and Linux. Each job publishes its results in the workflow summary and a `benchmarks-<os>` artifact. CI uses five timing runs and two-second sampling windows. Benchmark errors fail the job, but timing fluctuations on shared runners do not.
 
 The driver generates 100, 1,000 and 10,000 synthetic VLESS links. Each timing run uses a fresh process. It reports median parsing and generation times (excluding file reads), and the largest process peak resident memory across runs. A separate loopback-only process runs the production server with a local file, caching off and no user configuration. The driver samples that process at roughly 100 ms intervals when idle and under continuous requests from one and four clients. Server RSS is sampled, not an absolute high-water mark.
 

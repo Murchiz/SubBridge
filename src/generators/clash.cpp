@@ -8,13 +8,17 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
                       "log-level: info\n"
                       "proxies:\n";
     std::string proxy_names;
+    out.reserve(out.size() + proxies.size() * 320);
+    proxy_names.reserve(proxies.size() * 20);
     for (const auto& p : proxies) {
         if (!p.protocol[0]) continue;
 
         std::string s_name = sanitize_json(p.name);
-        proxy_names += std::format("      - {}\n", s_name);
+        proxy_names += "      - ";
+        proxy_names += s_name;
+        proxy_names += '\n';
 
-        out += std::format("  - name: {}\n"
+        std::format_to(std::back_inserter(out), "  - name: {}\n"
                            "    type: {}\n"
                            "    server: {}\n"
                            "    port: {}\n",
@@ -22,10 +26,12 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
 
         std::string_view proto = p.protocol;
         if (proto == "vless" || proto == "vmess") {
-            out += std::format("    uuid: {}\n", std::string_view(p.uuid));
+            out += "    uuid: ";
+            out += p.uuid;
+            out += '\n';
             if (proto == "vmess") {
                 out += std::format("    alterId: {}\n    cipher: {}\n", vmess_alter_id(p),
-                                   json_quote(p.cipher[0] ? p.cipher : "auto"));
+                                   json_quote(cipher_or(p, "auto")));
             }
             if (proto == "vless") {
                 out += "    udp: true\n"
@@ -33,7 +39,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
                 if (p.flow[0]) {
                     out += std::format("    flow: {}\n", std::string_view(p.flow));
                 }
-                if (p.cipher[0] && strcmp(p.cipher, "none") != 0) {
+                if (!p.cipher.empty() && p.cipher != "none") {
                     out += std::format("    encryption: \"{}\"\n", sanitize_json(p.cipher));
                 }
             }
@@ -43,7 +49,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
         } else if (is_hysteria(proto)) {
             out += std::format("    {}: {}\n", is_hysteria2(proto) ? "password" : "auth_str", std::string_view(p.uuid));
             if (p.obfs[0]) out += std::format("    obfs: {}\n", std::string_view(p.obfs));
-            if (p.obfs_pass[0]) {
+            if (!p.obfs_pass.empty()) {
                 out += std::format("    {}: {}\n", is_hysteria2(proto) ? "obfs-password" : "obfs-parameter", std::string_view(p.obfs_pass));
             }
             out += std::format("    up: {}\n"
@@ -52,7 +58,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
                                std::string_view(p.down[0] ? p.down : "100 Mbps"));
         }
 
-        std::string net = p.type;
+        std::string_view net = p.type;
         if (net == "httpupgrade") net = "ws";
         if (!is_hysteria(proto) && p.type[0]) {
             out += std::format("    network: {}\n", net);
@@ -88,7 +94,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
         std::string_view ptype = p.type;
         if (ptype == "ws") {
             const char* host_val = p.host[0] ? p.host : (p.sni[0] ? p.sni : p.server);
-            out += std::format("    ws-opts:\n"
+            std::format_to(std::back_inserter(out), "    ws-opts:\n"
                                "      path: \"{}\"\n"
                                "      headers:\n"
                                "        Host: {}\n",
@@ -103,7 +109,7 @@ std::string gen_clash(const std::vector<Proxy>& proxies, const std::vector<Rule>
                                "      host: {}\n",
                                std::string_view(p.path[0] ? p.path : "/"), host_val);
             if (p.mode[0]) out += std::format("      mode: {}\n", std::string_view(p.mode));
-            if (p.extra[0]) out += std::format("      extra: {}\n", std::string_view(p.extra));
+            if (!p.extra.empty()) out += std::format("      extra: {}\n", p.extra);
         } else if (ptype == "httpupgrade") {
             const char* host_val = p.host[0] ? p.host : (p.sni[0] ? p.sni : p.server);
             out += std::format("    ws-opts:\n"

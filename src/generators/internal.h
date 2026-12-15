@@ -22,7 +22,9 @@ inline void append_internal_link(std::string& out, std::string_view prefix, std:
 inline void add_json_string(std::string& object, std::string_view key, std::string_view value) {
     if (value.empty()) return;
     if (object.back() != '{') object += ',';
-    object += std::format("\"{}\":{}", key, json_quote(value));
+    append_json_string(object, key);
+    object += ':';
+    append_json_string(object, value);
 }
 
 inline bool valid_endpoint(const Proxy& p) {

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <string_view>
 #include <stdexcept>
 #include <unordered_map>
@@ -18,8 +19,21 @@ inline bool is_hysteria(std::string_view protocol) {
     return protocol == "hysteria" || is_hysteria2(protocol);
 }
 
+inline void append_json_string(std::string& out, std::string_view value) {
+    out += '"';
+    append_json_escaped(out, value);
+    out += '"';
+}
+
 inline std::string json_quote(std::string_view value) {
-    return std::format("\"{}\"", sanitize_json(value));
+    std::string out;
+    out.reserve(value.size() + 2);
+    append_json_string(out, value);
+    return out;
+}
+
+inline std::string_view cipher_or(const Proxy& p, std::string_view fallback) {
+    return p.cipher.empty() ? fallback : std::string_view(p.cipher);
 }
 
 inline int vmess_alter_id(const Proxy& p) {
@@ -35,7 +49,7 @@ inline std::string json_alpn(std::string_view alpn) {
     while (!alpn.empty()) {
         const auto comma = alpn.find(',');
         if (out.size() > 1) out += ", ";
-        out += std::format("\"{}\"", sanitize_json(alpn.substr(0, comma)));
+        append_json_string(out, alpn.substr(0, comma));
         if (comma == std::string_view::npos) break;
         alpn.remove_prefix(comma + 1);
     }

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from loopback import server
 
@@ -39,6 +40,22 @@ def main(executable, bench):
         proxy = next(item for item in outbounds if item["type"] == "vmess")
         assert proxy["security"] == vm["scy"] and proxy["alter_id"] == vm["aid"]
         assert proxy["transport"]["path"] == vm["path"]
+
+        # Both optional values exceed the former 4096-byte buffers.
+        encryption = "test." + "a" * 5000
+        extra = {"headers": {"X-Test": "b" * 5000}}
+        query = urlencode(dict(type="xhttp", encryption=encryption, extra=json.dumps(extra)))
+        source.write_text(f"vless://demo@example.org:443?{query}&customFlag=true#Large")
+        link, = convert()
+        params = parse_qs(urlsplit(link).query)
+        assert params["encryption"] == [encryption]
+        assert json.loads(params["extra"][0]) == {**extra, "custom-flag": True}
+
+        for scheme, key in (("vless", "pbk"), ("hysteria2", "obfs-password")):
+            value = "a+&/=" * 40
+            source.write_text(f"{scheme}://demo@example.org:443?{urlencode({key: value})}#Long")
+            link, = convert()
+            assert parse_qs(urlsplit(link).query)[key] == [value]
 
         # Nested settings and punctuation in quoted rule values must not
         # change which members or array boundaries the JSON reader selects.

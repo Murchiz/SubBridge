@@ -24,11 +24,16 @@ static size_t peak_kib() {
 
 // Use the production listener, queue, fetch and conversion code without
 // loading the user's configuration or exposing a public port.
-static int serve(const char* source, int port, int ttl) {
+static int serve(const char* source, int port, int ttl, const char* target) {
     if (port <= 0 || port > 65535) return 1;
     auto& route = g_Routes[g_RouteCount++];
     route.local_port = port;
     route.url_count = 1;
+    if (target) {
+        // User-Agent auto-detection maps Xray to share links, not Xray JSON.
+        route.is_convert = 1;
+        copy_limited(route.target, sizeof(route.target), target);
+    }
     copy_limited(route.urls[0], sizeof(route.urls[0]), source);
     if (ttl > 0) route.cache = make_upstream_cache(ttl);
 #ifdef _WIN32
@@ -52,8 +57,8 @@ static int serve(const char* source, int port, int ttl) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 5 && std::string_view(argv[1]) == "serve")
-        return serve(argv[2], std::atoi(argv[3]), std::atoi(argv[4]));
+    if ((argc == 5 || argc == 6) && std::string_view(argv[1]) == "serve")
+        return serve(argv[2], std::atoi(argv[3]), std::atoi(argv[4]), argc == 6 ? argv[5] : nullptr);
     if (argc != 3) return 1;
     Route route;
     copy_limited(route.urls[0], sizeof(route.urls[0]), argv[1]);
