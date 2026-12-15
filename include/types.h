@@ -119,18 +119,18 @@ struct Proxy {
     std::optional<bool> allow_insecure{};
     char sni[128]{};
     char fp[64]{};
-    char pbk[128]{};
+    std::string pbk{};
     char sid[64]{};
     char flow[64]{};
     char path[128]{};
     char host[128]{};
     char alterId[16]{};
-    char cipher[4096]{};
+    std::string cipher{};
     char alpn[64]{};
     char mode[32]{};
-    char extra[4096]{};
+    std::string extra{};
     char obfs[32]{};
-    char obfs_pass[128]{};
+    std::string obfs_pass{};
     char up[32]{};
     char down[32]{};
     // Raw Xray stream-level finalmask object, independent of transport extra.

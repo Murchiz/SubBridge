@@ -17,9 +17,22 @@ void test_base64() {
     std::string binary;
     for (unsigned value = 0; value < 256; ++value) binary.push_back(static_cast<char>(value));
     assert(base64_decode(base64_encode(binary)) == binary);
+    assert(base64_encode("f") == "Zg==");
+    assert(base64_encode("fo") == "Zm8=");
+    assert(base64_encode("foo") == "Zm9v");
+    assert(base64_encode("foob") == "Zm9vYg==");
     assert(base64_encode("").empty());
     assert(base64_decode("").empty());
     std::println("test_base64 passed.");
+}
+
+void test_escaping() {
+    std::string out = "url:";
+    append_url_encoded(out, "azAZ09-_.~ /+&\xC3\xA9");
+    assert(out == "url:azAZ09-_.~%20%2F%2B%26%C3%A9");
+    out = "json:";
+    append_json_escaped(out, std::string_view("a\0\"\\\r\n\t\x1f!", 9));
+    assert(out == R"(json:a\u0000\"\\\r\n\t\u001f!)");
 }
 
 void test_parse_uri() {
@@ -461,6 +474,7 @@ int main(int argc, char* argv[]) {
     g_argv0 = (argc > 0) ? argv[0] : nullptr;
     std::println("Running tests...");
     test_base64();
+    test_escaping();
     test_parse_uri();
     test_parse_json();
     test_rules();

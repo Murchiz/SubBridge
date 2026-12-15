@@ -59,7 +59,7 @@ def measure(proc, seconds, request=None, workers=1):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("executable", type=Path)
-    parser.add_argument("--target", choices=["v2ray", "clash", "singbox-pc"], default="v2ray")
+    parser.add_argument("--target", choices=["v2ray", "clash", "singbox-pc", "xray-one"], default="v2ray")
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--runs", type=int, default=5)
     args = parser.parse_args()
@@ -84,11 +84,16 @@ def main():
             parse, generate, peak = zip(*timings)
             print(f"{count} nodes: median parse {median(parse):.3f} ms,"
                   f" generate {median(generate):.3f} ms, peak RSS {max(peak)/1024:.1f} MiB", flush=True)
-            with server(exe, source) as (child, request):
+            with server(exe, source, target=args.target) as (child, request):
                 proc = psutil.Process(child.pid)
                 if count == 100:
                     print("Idle:", flush=True)
                     measure(proc, args.seconds)
+                # The HTTP route must generate the same format as the native run.
+                status, body = request(args.target)
+                if status != 200 or len(body) != size:
+                    raise RuntimeError(f"{args.target}: HTTP {status}, {len(body)} bytes, expected {size:.0f}")
+                del body
                 for workers in (1, 4):
                     print(f"{workers} client(s):", flush=True)
                     measure(proc, args.seconds, lambda: request(args.target), workers)

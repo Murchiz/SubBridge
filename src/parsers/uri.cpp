@@ -54,7 +54,7 @@ Proxy parse_uri(std::string_view uri) {
                     else if (k == "insecure" || k == "allowInsecure" || k == "allow_insecure") {
                         if (auto insecure = parse_insecure(v)) p.allow_insecure = insecure;
                     }
-                    else if (k == "pbk") { safe_strncpy(p.pbk, v.c_str()); }
+                    else if (k == "pbk") { p.pbk = std::move(v); }
                     else if (k == "sid") { safe_strncpy(p.sid, v.c_str()); }
                     else if (k == "flow") { safe_strncpy(p.flow, v.c_str()); }
                     else if (k == "path") { safe_strncpy(p.path, v.c_str()); }
@@ -62,15 +62,15 @@ Proxy parse_uri(std::string_view uri) {
                     else if (k == "alpn") { safe_strncpy(p.alpn, v.c_str()); }
                     else if (k == "serviceName") { safe_strncpy(p.path, v.c_str()); }
                     else if (k == "mode") { safe_strncpy(p.mode, v.c_str()); }
-                    else if (k == "encryption") { safe_strncpy(p.cipher, v.c_str()); }
+                    else if (k == "encryption") { p.cipher = std::move(v); }
                     else if (k == "headerType") { safe_strncpy(p.type, v.c_str()); }
                     else if (k == "obfs") { safe_strncpy(p.obfs, v.c_str()); }
-                    else if (k == "obfs-password" || k == "obfs-param" || k == "obfsParam" || k == "obfsparam") { safe_strncpy(p.obfs_pass, v.c_str()); }
+                    else if (k == "obfs-password" || k == "obfs-param" || k == "obfsParam" || k == "obfsparam") { p.obfs_pass = std::move(v); }
                     else if (k == "up" || k == "upmbps") { safe_strncpy(p.up, v.c_str()); }
                     else if (k == "down" || k == "downmbps") { safe_strncpy(p.down, v.c_str()); }
                     else if (k == "auth") { safe_strncpy(p.uuid, v.c_str()); }
                     else if (k == "extra") {
-                        safe_strncpy(p.extra, v.c_str());
+                        p.extra = std::move(v);
                     }
                     else if (k == "fm" || k == "finalmask") {
                         const auto start = v.find_first_not_of(" \t\r\n");
@@ -100,13 +100,12 @@ Proxy parse_uri(std::string_view uri) {
                             v_json = std::format("\"{}\"", sanitize_json(v));
                         }
 
-                        if (p.extra[0] == '\0') {
-                            safe_strncpy(p.extra, "{");
+                        if (p.extra.empty() || p.extra == "{}") {
+                            p.extra = "{";
                         } else {
-                            p.extra[strlen(p.extra) - 1] = ',';
+                            p.extra.back() = ',';
                         }
-                        std::string kv_json = std::format("\"{}\":{}}}", kebab, v_json);
-                        safe_strncat(p.extra, kv_json.c_str());
+                        p.extra += std::format("\"{}\":{}}}", sanitize_json(kebab), v_json);
                     }
                 }
                 start = amp + 1;
@@ -142,7 +141,7 @@ Proxy parse_uri(std::string_view uri) {
         safe_strncpy(p.sni, sni_decoded.c_str());
         safe_strncpy(p.alpn, get_json_str("alpn").c_str());
         safe_strncpy(p.fp, get_json_str("fp").c_str());
-        safe_strncpy(p.cipher, get_json_str("scy").c_str());
+        p.cipher = get_json_str("scy");
         auto alter_id = json_extract_member(jstr, "aid");
         if (alter_id.starts_with('"')) alter_id = alter_id.substr(1, alter_id.size() - 2);
         safe_strncpy(p.alterId, std::string(alter_id).c_str());
@@ -171,7 +170,7 @@ Proxy parse_uri(std::string_view uri) {
         const auto endpoint = body.substr(at + 1);
         const auto host_port = endpoint.substr(0, endpoint.find_first_of("/?"));
         if (!parse_endpoint(host_port, p)) return {};
-        safe_strncpy(p.cipher, user.substr(0, split).c_str());
+        p.cipher = user.substr(0, split);
         safe_strncpy(p.uuid, user.substr(split + 1).c_str());
     }
     return p;

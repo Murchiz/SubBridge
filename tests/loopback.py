@@ -7,7 +7,7 @@ import time
 
 
 @contextmanager
-def server(executable, source, ttl=0):
+def server(executable, source, ttl=0, *, target=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -21,8 +21,10 @@ def server(executable, source, ttl=0):
         finally:
             conn.close()
 
-    with subprocess.Popen([executable, "serve", source, str(port), str(ttl)],
-                          stdin=subprocess.PIPE) as proc:
+    command = [executable, "serve", source, str(port), str(ttl)]
+    if target:
+        command.append(target)
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
         try:
             deadline = time.monotonic() + 10
             while True:

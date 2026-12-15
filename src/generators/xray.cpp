@@ -1,7 +1,7 @@
 #include "common.h"
 
-std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std::string_view indent,
-                                             bool flat_vless) {
+static void append_xray_outbound(std::string& out, const Proxy& p, std::string_view tag,
+                                 std::string_view indent, bool flat_vless = false) {
     std::string proto = p.protocol;
     const bool hy2 = is_hysteria2(proto);
     if (proto == "hysteria") {
@@ -12,7 +12,7 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
     else if (proto == "https") proto = "http";
     else if (proto == "socks5") proto = "socks";
 
-    std::string out = std::format("{}{{\n"
+    std::format_to(std::back_inserter(out), "{}{{\n"
                                   "{}  \"tag\": \"{}\",\n"
                                   "{}  \"protocol\": \"{}\",\n", indent, indent, tag, indent, proto);
 
@@ -27,11 +27,11 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
         out += std::format("{0}  \"settings\": {{\"address\": \"{1}\", \"port\": {2}, "
                            "\"id\": \"{3}\", \"encryption\": \"{4}\"",
                            indent, sanitize_json(p.server), p.port, sanitize_json(p.uuid),
-                           sanitize_json(p.cipher[0] ? p.cipher : "none"));
+                           sanitize_json(cipher_or(p, "none")));
         if (p.flow[0]) out += std::format(", \"flow\": \"{}\"", sanitize_json(p.flow));
         out += "}";
     } else if (proto == "vless" || proto == "vmess") {
-        out += std::format("{}  \"settings\": {{\n"
+        std::format_to(std::back_inserter(out), "{}  \"settings\": {{\n"
                            "{}    \"vnext\": [\n"
                            "{}      {{\n"
                            "{}        \"address\": \"{}\",\n"
@@ -41,13 +41,15 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
                            "{}            \"id\": \"{}\"",
                            indent, indent, indent, indent, sanitize_json(p.server), indent, p.port, indent, indent, indent, sanitize_json(p.uuid));
         if (proto == "vless") {
-            std::string enc = p.cipher[0] ? sanitize_json(p.cipher) : "none";
-            out += std::format(",\n{}            \"encryption\": \"{}\"", indent, enc);
+            out += ",\n";
+            out += indent;
+            out += "            \"encryption\": ";
+            append_json_string(out, cipher_or(p, "none"));
             if (p.flow[0]) out += std::format(",\n{}            \"flow\": \"{}\"", indent, sanitize_json(p.flow));
         } else if (proto == "vmess") {
             int alt = vmess_alter_id(p);
             out += std::format(",\n{}            \"alterId\": {},\n{}            \"security\": \"{}\"",
-                               indent, alt, indent, sanitize_json(p.cipher[0] ? p.cipher : "auto"));
+                               indent, alt, indent, sanitize_json(cipher_or(p, "auto")));
         }
         out += std::format("\n{}          }}\n"
                            "{}        ]\n"
@@ -74,7 +76,7 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
                            "{}        \"password\": \"{}\"\n"
                            "{}      }}\n"
                            "{}    ]\n"
-                           "{}  }}", indent, indent, indent, indent, sanitize_json(p.server), indent, p.port, indent, sanitize_json(p.cipher[0] ? p.cipher : "aes-128-gcm"), indent, sanitize_json(p.uuid), indent, indent, indent);
+                           "{}  }}", indent, indent, indent, indent, sanitize_json(p.server), indent, p.port, indent, sanitize_json(cipher_or(p, "aes-128-gcm")), indent, sanitize_json(p.uuid), indent, indent, indent);
     } else if (proto == "socks" || proto == "http") {
         out += std::format("{0}  \"settings\": {{\n"
                            "{0}    \"servers\": [\n"
@@ -90,7 +92,7 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
     if (hy2 && !p.xray_stream_settings.empty()) {
         out += std::format(",\n{}  \"streamSettings\": {}\n{}}}",
                            indent, p.xray_stream_settings, indent);
-        return out;
+        return;
     }
     if (flat_vless) {
         // Throne's typed Xray VLESS profile uses a flat endpoint, but reads
@@ -98,7 +100,10 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
         const auto mux = json_extract_object(p.xray_outbound, "mux");
         if (!mux.empty()) out += std::format(",\n  \"mux\": {}", mux);
         const auto stream = json_extract_object(p.xray_outbound, "streamSettings");
-        if (!stream.empty()) return out + std::format(",\n  \"streamSettings\": {}\n}}", stream);
+        if (!stream.empty()) {
+            out += std::format(",\n  \"streamSettings\": {}\n}}", stream);
+            return;
+        }
     }
 
     std::string net = hy2 ? "hysteria" : (p.type[0] ? p.type : "tcp");
@@ -150,8 +155,8 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
         if (p.mode[0]) {
             out += std::format(",\n{}      \"mode\": \"{}\"", indent, sanitize_json(p.mode));
         }
-        if (p.extra[0]) {
-            out += std::format(",\n{}      \"extra\": {}", indent, std::string_view(p.extra));
+        if (!p.extra.empty()) {
+            out += std::format(",\n{}      \"extra\": {}", indent, p.extra);
         }
         out += std::format("\n{}    }}", indent);
     }
@@ -183,6 +188,12 @@ std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std
     }
 
     out += std::format("\n{}  }}\n{}}}", indent, indent);
+}
+
+std::string format_xray_proxy_outbound(const Proxy& p, std::string_view tag, std::string_view indent,
+                                       bool flat_vless) {
+    std::string out;
+    append_xray_outbound(out, p, tag, indent, flat_vless);
     return out;
 }
 
@@ -282,6 +293,7 @@ std::string gen_xray(const std::vector<Proxy>& proxies, std::string_view remarks
            "  ],\n"
            "  \"outbounds\": [\n";
 
+    out.reserve(out.size() + proxies.size() * 640 + 256);
     bool first_out = true;
     for (size_t i = 0; i < proxies.size(); i++) {
         const auto& p = proxies[i];
@@ -291,7 +303,7 @@ std::string gen_xray(const std::vector<Proxy>& proxies, std::string_view remarks
         first_out = false;
 
         std::string tag = (i == 0 && proxies.size() == 1) ? "proxy" : (p.name[0] ? sanitize_json(p.name) : std::format("proxy_{}", i + 1));
-        out += format_xray_proxy_outbound(p, tag, "    ");
+        append_xray_outbound(out, p, tag, "    ");
     }
 
     if (!first_out) out += ",\n";
@@ -447,7 +459,7 @@ static std::string gen_xray_balancer(const std::vector<Proxy>& proxies,
 
     for (size_t m = 0; m < member_proxies.size(); m++) {
         std::string tag = (m == 0) ? "proxy" : std::format("proxy-{}", m + 1);
-        out += format_xray_proxy_outbound(*member_proxies[m], tag, "      ");
+        append_xray_outbound(out, *member_proxies[m], tag, "      ");
         out += ",\n";
     }
 

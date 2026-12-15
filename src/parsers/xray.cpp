@@ -95,7 +95,7 @@ Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view defaul
         if (alter_id.starts_with('"')) alter_id = alter_id.substr(1, alter_id.size() - 2);
         safe_strncpy(p.alterId, std::string(alter_id).c_str());
     }
-    safe_strncpy(p.cipher, cipher.c_str());
+    p.cipher = std::move(cipher);
 
     // Network / Type
     const auto singbox_transport = json_extract_object(outbound, "transport");
@@ -160,11 +160,11 @@ Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view defaul
     safe_strncpy(p.fp, fp.c_str());
 
     // Reality public key & short ID
-    std::string pbk = json_member_string(reality, "password");
+    auto& pbk = p.pbk;
+    pbk = json_member_string(reality, "password");
     if (pbk.empty()) pbk = json_member_string(reality, "publicKey");
     if (pbk.empty()) pbk = json_member_string(reality, "public_key");
     if (pbk.empty()) pbk = endpoint_string("pbk");
-    safe_strncpy(p.pbk, pbk.c_str());
 
     std::string sid = json_member_string(reality, "shortId");
     if (sid.empty()) sid = json_member_string(reality, "short_id");
@@ -223,11 +223,11 @@ Proxy parse_xray_outbound_obj(std::string_view outbound, std::string_view defaul
 
     auto extra = json_extract_object(transport, "extra");
     if (extra.empty()) extra = json_extract_object(outbound, "extra");
-    safe_strncpy(p.extra, std::string(extra).c_str());
+    p.extra = extra;
     if (!native_xray && (proto == "hysteria2" || proto == "hy2")) {
         const auto obfs = json_extract_object(outbound, "obfs");
         safe_strncpy(p.obfs, json_member_string(obfs, "type").c_str());
-        safe_strncpy(p.obfs_pass, json_member_string(obfs, "password").c_str());
+        p.obfs_pass = json_member_string(obfs, "password");
     }
 
     return p;

@@ -5,7 +5,6 @@
 #include <cstdlib>
 #include <cctype>
 #include <charconv>
-#include <format>
 #include <array>
 #include <algorithm>
 
@@ -94,38 +93,51 @@ std::string url_decode(std::string_view str, bool plus_as_space) {
 
 std::string base64_encode(std::string_view in) {
     std::string out;
-    out.reserve((in.size() + 2) / 3 * 4);
-    std::uint32_t val = 0;
-    int valb = -6;
-    for (unsigned char c : in) {
-        val = (val << 8) + c;
-        valb += 8;
-        while (valb >= 0) {
-            out.push_back(B64_ENCODE_CHARS[(val >> valb) & 0x3F]);
-            valb -= 6;
+    out.resize_and_overwrite((in.size() + 2) / 3 * 4, [in](char* dst, size_t) noexcept {
+        const auto* bytes = reinterpret_cast<const unsigned char*>(in.data());
+        size_t i = 0, j = 0;
+        const auto alphabet = B64_ENCODE_CHARS;
+        for (; i + 3 <= in.size(); i += 3) {
+            const unsigned block = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+            dst[j++] = alphabet[block >> 18];
+            dst[j++] = alphabet[(block >> 12) & 63];
+            dst[j++] = alphabet[(block >> 6) & 63];
+            dst[j++] = alphabet[block & 63];
         }
-    }
-    if (valb > -6) {
-        out.push_back(B64_ENCODE_CHARS[((val << 8) >> (valb + 8)) & 0x3F]);
-    }
-    while (out.size() % 4) {
-        out.push_back('=');
-    }
+        if (i < in.size()) {
+            const bool two = i + 1 < in.size();
+            const unsigned block = (bytes[i] << 8) | (two ? bytes[i + 1] : 0);
+            dst[j++] = alphabet[block >> 10];
+            dst[j++] = alphabet[(block >> 4) & 63];
+            dst[j++] = two ? alphabet[(block & 15) << 2] : '=';
+            dst[j++] = '=';
+        }
+        return j;
+    });
     return out;
 }
 
 std::string url_encode(std::string_view value) {
     std::string escaped;
-    escaped.reserve(value.length() * 3 / 2);
-    for (char c : value) {
-        auto uc = static_cast<unsigned char>(c);
-        if (std::isalnum(uc) || c == '-' || c == '_' || c == '.' || c == '~') {
-            escaped += c;
-        } else {
-            escaped += std::format("%{:02X}", uc);
-        }
-    }
+    escaped.reserve(value.size());
+    append_url_encoded(escaped, value);
     return escaped;
+}
+
+void append_url_encoded(std::string& out, std::string_view value) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    size_t start = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const auto c = static_cast<unsigned char>(value[i]);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') continue;
+        out += value.substr(start, i - start);
+        out += '%';
+        out += hex[c >> 4];
+        out += hex[c & 15];
+        start = i + 1;
+    }
+    out += value.substr(start);
 }
 
 std::string decode_json_string(std::string_view str) {
@@ -263,17 +275,32 @@ int json_extract_int(std::string_view json, std::string_view key) {
 
 std::string sanitize_json(std::string_view str) {
     std::string res;
-    res.reserve(str.length() + str.length() / 4);
-    for (char c : str) {
-        if (c == '"') res += "\\\"";
-        else if (c == '\\') res += "\\\\";
-        else if (c == '\n') res += "\\n";
-        else if (c == '\r') res += "\\r";
-        else if (c == '\t') res += "\\t";
-        else if (static_cast<unsigned char>(c) < 0x20) res += std::format("\\u{:04x}", static_cast<unsigned char>(c));
-        else res += c;
-    }
+    res.reserve(str.size());
+    append_json_escaped(res, str);
     return res;
+}
+
+void append_json_escaped(std::string& out, std::string_view value) {
+    constexpr char hex[] = "0123456789abcdef";
+    size_t start = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const auto c = static_cast<unsigned char>(value[i]);
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        out += value.substr(start, i - start);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                out += "\\u00";
+                out += hex[c >> 4];
+                out += hex[c & 15];
+        }
+        start = i + 1;
+    }
+    out += value.substr(start);
 }
 
 std::vector<std::string> json_extract_string_array(std::string_view json, std::string_view key) {

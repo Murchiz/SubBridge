@@ -106,7 +106,7 @@ void test_xhttp_share_links() {
     // Leave the existing gRPC mode/serviceName handling intact.
     strcpy(p.type, "grpc");
     strcpy(p.path, "grpc-service");
-    p.extra[0] = '\0';
+    p.extra.clear();
     assert(base64_decode(gen_v2ray({p})).contains("serviceName=grpc-service&mode=gun"));
     strcpy(p.mode, "multi");
     assert(base64_decode(gen_v2ray({p})).contains("serviceName=grpc-service&mode=multi"));

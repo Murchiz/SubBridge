@@ -44,6 +44,7 @@ std::string throne_hysteria(const Proxy& p, std::string_view name) {
 
 std::string gen_throne_json(const std::vector<Proxy>& proxies) {
     std::string out;
+    out.reserve(proxies.size() * 512);
     for (const auto& p : proxies) {
         const std::string_view proto = p.protocol;
         const auto name = p.name[0] ? p.name : p.server;
@@ -86,7 +87,7 @@ std::string throne_server(const Proxy& p, std::string_view name) {
     // Throne represents Xray-specific VLESS as a normal typed VLESS profile,
     // not as a custom Xray outbound. This keeps transports like XHTTP editable.
     if (proto == "vless" && (!p.xray_outbound.empty() || !p.finalmask.empty() ||
-        (p.cipher[0] && std::string_view(p.cipher) != "none") || !singbox_transport ||
+        (!p.cipher.empty() && p.cipher != "none") || !singbox_transport ||
         std::string_view(p.flow) == "xtls-rprx-vision-udp443")) {
         return format_xray_proxy_outbound(p, sanitize_json(name), "", true);
     }
@@ -111,7 +112,7 @@ std::string throne_server(const Proxy& p, std::string_view name) {
         }
     } else {
         add_json_string(out, "password", p.uuid);
-        if (type == "shadowsocks") add_json_string(out, "method", p.cipher[0] ? p.cipher : "aes-128-gcm");
+        if (type == "shadowsocks") add_json_string(out, "method", cipher_or(p, "aes-128-gcm"));
     }
     const std::string_view sec = p.security;
     if ((v2ray_transport || type == "http") && (sec == "tls" || sec == "reality" || proto == "https")) {
@@ -133,6 +134,7 @@ std::string throne_server(const Proxy& p, std::string_view name) {
 
 std::string gen_throne(const std::vector<Proxy>& proxies) {
     std::string out;
+    out.reserve(proxies.size() * 512);
     for (const auto& p : proxies) {
         if (!valid_endpoint(p)) continue;
         const auto profile = throne_server(p, p.name[0] ? p.name : p.server);
