@@ -1,6 +1,7 @@
 #include "types.h"
 #include "server.h"
-#include "parser.h"
+#include "conversion.h"
+#include "parsers/endpoint.h"
 #include "generator.h"
 #include "utils.h"
 #include "safe_crt.h"
@@ -179,6 +180,7 @@ void load_config() {
     char sub_section[128]{};
     int link_count = 0;
     int port = 0, hwid = 0, force_balancer = 0;
+    int cache_seconds = 0;
     bool r_strip_happ = false, r_strip_incy = false;
     char converts[1024]{};
 
@@ -198,6 +200,7 @@ void load_config() {
             }
             r->use_hwid = hwid;
             r->force_balancer = force_balancer;
+            if (cache_seconds) r->cache = make_upstream_cache(cache_seconds);
             r->strip_happ = r_strip_happ;
             r->strip_incy = r_strip_incy;
 
@@ -212,7 +215,7 @@ void load_config() {
                         tok = safe_crt::strtok_s_wrapper(nullptr, ", \t", &context);
                         continue;
                     }
-                    if (g_RouteCount >= 64) break;
+                    if (g_RouteCount >= 64 || port + c_idx > 65535) break;
                     Route *rc = &g_Routes[g_RouteCount++];
                     rc->local_port = port + c_idx;
                     rc->is_convert = 1;
@@ -232,6 +235,7 @@ void load_config() {
         sub_name[0] = 0;
         sub_section[0] = 0;
         link_count = 0; port = 0; hwid = 0; force_balancer = 0; converts[0] = 0;
+        cache_seconds = 0;
         r_strip_happ = false; r_strip_incy = false;
     };
 
@@ -272,7 +276,12 @@ void load_config() {
                 if (idx >= 0 && idx < 8) safe_strncpy(uas[idx], v_str.c_str());
             }
             else if (iequals(k, "name")) safe_strncpy(sub_name, v_str.c_str());
-            else if (iequals(k, "port")) port = atoi(v_str.c_str());
+            else if (iequals(k, "port")) port = parse_port(v);
+            else if (iequals(k, "cache_seconds")) {
+                int seconds = 0;
+                const auto [end, ec] = std::from_chars(v.data(), v.data()+v.size(), seconds);
+                cache_seconds = ec == std::errc{} && end == v.data()+v.size() && seconds > 0 ? seconds : 0;
+            }
             else if (iequals(k, "hwid")) hwid = (iequals(v, "true") || iequals(v, "1"));
             else if (iequals(k, "force_balancer")) force_balancer = (iequals(v, "true") || iequals(v, "1"));
             else if (iequals(k, "strip_happ")) r_strip_happ = (iequals(v, "true") || iequals(v, "1"));
@@ -640,52 +649,28 @@ int run_convert(int argc, char **argv) {
     temp_rt.url_count = 1;
     temp_rt.force_balancer = force_balancer;
 
-    char *body = static_cast<char *>(mem_alloc(BODY_CAP));
-
-    std::string out_payload;
-    std::vector<Proxy> all_proxies;
-    std::vector<Balancer> all_balancers;
-    std::vector<Rule> all_rules;
-    int success_count = 0;
-
-    for (int i = 0; i < temp_rt.url_count; i++) {
-        int blen = fetch_url(&temp_rt, body, static_cast<int>(BODY_CAP), nullptr, i);
-        if (blen >= 0) {
-            success_count++;
-            std::string_view payload(body, blen);
-            std::vector<Proxy> p;
-            std::vector<Balancer> b;
-            std::vector<Rule> r;
-            parse_subscription(payload, p, b, r);
-            all_proxies.insert(all_proxies.end(), p.begin(), p.end());
-            all_balancers.insert(all_balancers.end(), b.begin(), b.end());
-            all_rules.insert(all_rules.end(), r.begin(), r.end());
-        }
-    }
-
-    int exit_code = 1;
-    if (success_count > 0) {
-        try {
-            out_payload = generate_target(target, all_proxies, all_balancers, all_rules, force_balancer);
-        } catch (const std::invalid_argument& e) {
-            std::println(stderr, "Conversion failed: {}", e.what());
-            mem_free(body);
+    try {
+        const auto source = fetch_upstream(temp_rt, 0);
+        if (!source) {
+            std::println(stderr, "Error fetching subscription");
             return 1;
         }
-
+        Conversion conversion;
+        conversion.add(source->body);
+        const auto out_payload = conversion.generate(target, force_balancer);
         std::ofstream out_file(outfile, std::ios::binary);
-        if (out_file.is_open()) {
-            out_file.write(out_payload.data(), out_payload.length());
-            std::println("Successfully converted to {}", outfile);
-            exit_code = 0;
-        } else {
-            std::println("Error writing to {}", outfile);
+        out_file.write(out_payload.data(), out_payload.size());
+        out_file.close();
+        if (!out_file) {
+            std::println(stderr, "Error writing to {}", outfile);
+            return 1;
         }
-    } else {
-        std::println("Error fetching URL");
+        std::println("Successfully converted to {}", outfile);
+        return 0;
+    } catch (const std::exception& e) {
+        std::println(stderr, "Conversion failed: {}", e.what());
+        return 1;
     }
-    mem_free(body);
-    return exit_code;
 }
 
 int main(int argc, char **argv) {

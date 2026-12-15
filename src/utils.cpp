@@ -170,22 +170,7 @@ std::string decode_json_string(std::string_view str) {
 }
 
 std::string json_extract_string(std::string_view json, std::string_view key) {
-    std::string pattern = std::format("\"{}\"", key);
-    size_t pos = json.find(pattern);
-    if (pos == std::string_view::npos) return "";
-    pos = json.find(':', pos);
-    if (pos == std::string_view::npos) return "";
-    size_t quote1 = json.find('"', pos);
-    if (quote1 == std::string_view::npos) return "";
-    size_t quote2 = std::string_view::npos;
-    for (size_t i = quote1 + 1; i < json.size(); ++i) {
-        if (json[i] == '\\') ++i;
-        else if (json[i] == '"') { quote2 = i; break; }
-    }
-    if (quote2 != std::string_view::npos) {
-        return decode_json_string(json.substr(quote1 + 1, quote2 - quote1 - 1));
-    }
-    return "";
+    return json_member_string(json, key);
 }
 
 std::string_view json_value_prefix(std::string_view json) {
@@ -268,20 +253,12 @@ std::vector<std::string_view> json_array_items(std::string_view array) {
 }
 
 int json_extract_int(std::string_view json, std::string_view key) {
-    std::string pattern = std::format("\"{}\"", key);
-    size_t pos = json.find(pattern);
-    if (pos == std::string_view::npos) return 0;
-    pos = json.find(':', pos);
-    if (pos == std::string_view::npos) return 0;
-    size_t num_start = json.find_first_of("0123456789-", pos);
-    if (num_start != std::string_view::npos) {
-        int val = 0;
-        auto [ptr, ec] = std::from_chars(json.data() + num_start, json.data() + json.size(), val);
-        if (ec == std::errc{}) {
-            return val;
-        }
-    }
-    return 0;
+    const auto value = json_extract_member(json, key);
+    if (value.empty()) return 0;
+    int number = 0;
+    const auto end = value.data() + value.size();
+    const auto [ptr, ec] = std::from_chars(value.data(), end, number);
+    return ec == std::errc{} && ptr == end ? number : 0;
 }
 
 std::string sanitize_json(std::string_view str) {
@@ -301,26 +278,8 @@ std::string sanitize_json(std::string_view str) {
 
 std::vector<std::string> json_extract_string_array(std::string_view json, std::string_view key) {
     std::vector<std::string> result;
-    std::string pattern = std::format("\"{}\"", key);
-    size_t pos = json.find(pattern);
-    if (pos == std::string_view::npos) return result;
-    pos = json.find(':', pos);
-    if (pos == std::string_view::npos) return result;
-    size_t b_start = json.find('[', pos);
-    if (b_start == std::string_view::npos) return result;
-    size_t b_end = json.find(']', b_start);
-    if (b_end == std::string_view::npos) return result;
-
-    std::string_view array_str = json.substr(b_start + 1, b_end - b_start - 1);
-    size_t cur = 0;
-    while (cur < array_str.length()) {
-        size_t q1 = array_str.find('"', cur);
-        if (q1 == std::string_view::npos) break;
-        size_t q2 = array_str.find('"', q1 + 1);
-        if (q2 == std::string_view::npos) break;
-        std::string_view val = array_str.substr(q1 + 1, q2 - q1 - 1);
-        result.push_back(decode_json_string(val));
-        cur = q2 + 1;
+    for (const auto item : json_array_items(json_extract_member(json, key))) {
+        if (item.starts_with('"')) result.push_back(decode_json_string(item.substr(1, item.size()-2)));
     }
     return result;
 }

@@ -53,7 +53,7 @@ It parses and normalizes diverse proxy subscription formats and protocols (VLESS
   - **Linux**: GCC 14+ or Clang with a C++23-capable standard library (including `<format>` and `<print>`)
 - **Linux Build Dependencies**:
   - `libcurl` development package (e.g. `sudo apt install -y libcurl4-openssl-dev ninja-build`)
-- **Python 3** (optional, for YAML tests)
+- **Python 3** (optional, for CLI, loopback HTTP and YAML tests)
 
 CMake requires C++23 with compiler extensions disabled and checks the required standard-library features at configure time. Builds use strict conformance diagnostics (`-pedantic-errors` on GCC/Clang, `/permissive-` on MSVC). Native tests keep assertions enabled in all build configurations, including Release/CI.
 
@@ -108,6 +108,9 @@ hwid = false
 link1 = https://example.com/api/v1/client/subscribe?token=xxx
 user_agent1 = Happ/3.23.0
 
+# Optional raw upstream cache lifetime in seconds (0 = always fetch)
+cache_seconds = 0
+
 # Force SubBridge generic Auto balancer group even if upstream already provides auto-balancers (default: false)
 force_balancer = false
 
@@ -125,6 +128,13 @@ converts = clash, singbox-android, singbox-pc, xray, xray-one, xray-jsons
 # strip_happ = true
 # strip_incy = true
 ```
+
+### Fetching and conversion limits
+
+- Each upstream file or HTTP response can contain up to **2 MiB**. Larger inputs fail the conversion (HTTP 502 or nonzero CLI exit) instead of returning a truncated subscription. Conversion with no parsed nodes or balancers returns HTTP 422 or a nonzero CLI exit. Raw routes still pass through empty responses.
+- HTTPS upstreams use the platform's certificate and hostname verification. On Linux, ensure the CA certificates for your providers are installed.
+- `cache_seconds` is opt-in per `[Sub_*]`. A positive value reuses successful raw responses and metadata per link across the base and conversion ports. Clients still get their own filtering, metadata and conversion. Concurrent refreshes of the same link share one fetch. Expired entries are replaced on demand; the cache never writes to disk and may retain credentials in memory until refresh or exit. CLI and ad hoc URLs are not cached.
+- Four workers handle requests, with up to 16 accepted connections waiting. Excess connections are closed. On shutdown the server finishes active work and discards queued connections.
 
 ### Happ and INCY subscription parameters
 
@@ -281,8 +291,23 @@ Tests include:
 - `HttpTargetTest` (POSIX): HTTP target validation and app-specific subscription responses using local fixtures, without a listening server
 - `YamlTest`: Native Clash YAML node extraction, sanitization, and rule conversion
 - `PythonYamlTest`: Reference YAML test verification
+- `ConversionTest`: IPv6 and VMess round trips, invalid ports, input limits, output failures, concurrent requests and cache expiry on a loopback listener
 
 All tests use synthetic, sanitized dummy data without external dependencies.
+
+### Performance and CPU measurements
+
+After a Release build, run the benchmark driver (use `bridge_bench.exe` on Windows):
+
+```bash
+uv run --script tests/benchmark.py build/release/bridge_bench
+```
+
+Alternatively, run `python tests/benchmark.py build/release/bridge_bench` with Python 3.9+ and `psutil` installed. Only the benchmark driver needs `psutil`. Use `--target clash`, `--target singbox-pc` or the default `v2ray`; `--runs 5` and `--seconds 5` control repetitions and sampling duration per phase.
+
+The driver generates 100, 1,000 and 10,000 synthetic VLESS links. Each timing run uses a fresh process. It reports median parsing and generation times (excluding file reads), and the largest process peak resident memory across runs. A separate loopback-only process runs the production server with a local file, caching off and no user configuration. The driver samples that process at roughly 100 ms intervals when idle and under continuous requests from one and four clients. Server RSS is sampled, not an absolute high-water mark.
+
+CPU is process CPU time divided by wall time: **100% means one logical CPU**. The driver also reports the server's share of whole-machine capacity and CPU milliseconds per completed request. Peaks are the busiest sample, not instantaneous readings; short spikes can be missed and OS accounting granularity can cause overshoot. Compare runs on the same machine and build, without unrelated heavy workloads.
 
 ---
 

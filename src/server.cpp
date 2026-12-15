@@ -1,10 +1,14 @@
 #include "server.h"
 #include "utils.h"
-#include "parser.h"
+#include "conversion.h"
 #include "generator.h"
 #include "safe_crt.h"
 #include "subscription_params.h"
 #include <thread>
+#include <mutex>
+#include <fstream>
+#include <condition_variable>
+#include <deque>
 #include <chrono>
 #include <cerrno>
 #include <cstdio>
@@ -109,23 +113,21 @@ void query_metadata(HINTERNET req, SubMetadata& meta) {
     }
 }
 #else
-struct MemoryStruct {
-    char *memory;
-    size_t size;
-    size_t capacity;
+struct Download {
+    std::string& body;
+    bool oversized = false;
 };
 
 static size_t WriteMemoryCallback(void *contents, size_t size, size_t nmemb, void *userp) {
-    size_t realsize = size * nmemb;
-    auto *mem = static_cast<MemoryStruct *>(userp);
-
-    if (mem->size + realsize >= mem->capacity) {
-        realsize = (mem->capacity > mem->size + 1) ? (mem->capacity - mem->size - 1) : 0;
+    auto& download = *static_cast<Download *>(userp);
+    if (size && nmemb > (BODY_CAP - download.body.size()) / size) {
+        download.oversized = true;
+        return 0;
     }
-    if (realsize > 0) {
-        std::memcpy(&(mem->memory[mem->size]), contents, realsize);
-        mem->size += realsize;
-        mem->memory[mem->size] = 0;
+    try {
+        download.body.append(static_cast<char*>(contents), size * nmemb);
+    } catch (...) {
+        return 0;
     }
     return size * nmemb;
 }
@@ -137,8 +139,12 @@ static size_t HeaderCallback(char *buffer, size_t size, size_t nitems, void *use
 
     std::string_view line(buffer, total);
     // libcurl also reports intermediate responses (redirects and proxy CONNECT).
-    if (line.starts_with("HTTP/")) *meta = {};
-    else read_subscription_header(*meta, line);
+    try {
+        if (line.starts_with("HTTP/")) *meta = {};
+        else read_subscription_header(*meta, line);
+    } catch (...) {
+        return 0;
+    }
     return total;
 }
 #endif
@@ -269,12 +275,21 @@ void merge_metadata_for_target(SubMetadata& dst, const SubMetadata& src, bool pr
     }
 }
 
-} // namespace
+constexpr int oversized = -2;
+
+int read_local(const char* path, std::string& body) {
+    std::ifstream input(path, std::ios::binary);
+    char chunk[16384];
+    while (input) {
+        input.read(chunk, sizeof(chunk));
+        if (body.size() + input.gcount() > BODY_CAP) return oversized;
+        body.append(chunk, input.gcount());
+    }
+    return input.eof() && !input.bad() ? static_cast<int>(body.size()) : -1;
+}
 
 #ifdef _WIN32
-int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int url_index,
-              SubMetadata *out_meta) {
-    int total = -1;
+int fetch_url(const Route *rt, std::string& body, int url_index, SubMetadata *out_meta) {
     char full_url[4096]{};
     std::wstring object_name;
 
@@ -292,22 +307,13 @@ int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int
     uc.dwExtraInfoLength = static_cast<DWORD>(-1);
 
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
-        FILE *f = nullptr;
-        if (fopen_s(&f, full_url, "rb") == 0 && f) {
-            int n = static_cast<int>(fread(buf, 1, cap - 1, f));
-            fclose(f);
-            if (n >= 0) {
-                buf[n] = '\0';
-                return n;
-            }
-        }
-        return -1;
+        return read_local(full_url, body);
     }
 
     wchar_t host[256]{};
     wcsncpy_s(host, 256, uc.lpszHostName, uc.dwHostNameLength);
 
-    const wchar_t* ua = custom_ua;
+    const wchar_t* ua = nullptr;
     wchar_t wua[128]{};
     if (!ua && rt && rt->user_agents[url_index][0]) {
         MultiByteToWideChar(CP_UTF8, 0, rt->user_agents[url_index], -1, wua, 128);
@@ -362,51 +368,37 @@ int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int
 
     {
         DWORD code = 0, sz = sizeof(code);
-        WinHttpQueryHeaders(hR.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
-        if (code != 200) { return -static_cast<int>(code); }
+        if (!WinHttpQueryHeaders(hR.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX) || code != 200) return -1;
     }
 
     if (out_meta) query_metadata(hR.get(), *out_meta);
 
-    total = 0;
+    char chunk[16384];
     for (;;) {
-        DWORD avail = 0, got = 0;
-        if (!WinHttpQueryDataAvailable(hR.get(), &avail) || !avail) break;
-        if (total + static_cast<int>(avail) >= cap) avail = static_cast<DWORD>(cap - 1 - total);
-        if (!avail) break;
-        if (!WinHttpReadData(hR.get(), buf + total, avail, &got)) break;
-        total += static_cast<int>(got);
+        DWORD got = 0;
+        if (!WinHttpReadData(hR.get(), chunk, sizeof(chunk), &got)) return -1;
+        if (!got) break;
+        if (body.size() + got > BODY_CAP) return oversized;
+        body.append(chunk, got);
     }
-    buf[total] = '\0';
-    return total;
+    return static_cast<int>(body.size());
 }
 #else
-int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int url_index,
-              SubMetadata *out_meta) {
+int fetch_url(const Route *rt, std::string& body, int url_index, SubMetadata *out_meta) {
     if (out_meta) *out_meta = {};
     char full_url[4096]{};
     copy_limited(full_url, sizeof(full_url), rt->urls[url_index]);
 
     std::string_view url_sv(full_url);
     if (!url_sv.starts_with("http://") && !url_sv.starts_with("https://")) {
-        FILE *f = nullptr;
-        if (safe_crt::fopen_s_wrapper(&f, full_url, "rb") == 0 && f) {
-            int n = static_cast<int>(fread(buf, 1, cap - 1, f));
-            fclose(f);
-            if (n >= 0) {
-                buf[n] = '\0';
-                return n;
-            }
-        }
-        return -1;
+        return read_local(full_url, body);
     }
 
     CURL *curl = curl_easy_init();
     if (!curl) return -1;
 
-    MemoryStruct chunk{ buf, 0, static_cast<size_t>(cap) };
-    buf[0] = '\0';
+    Download chunk{body};
 
     curl_easy_setopt(curl, CURLOPT_URL, full_url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
@@ -415,14 +407,8 @@ int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(UP_TIMEOUT));
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(UP_TIMEOUT));
 
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-
     std::string ua_str;
-    if (custom_ua) {
-        std::wstring ws(custom_ua);
-        ua_str = std::string(ws.begin(), ws.end());
-    } else if (rt && rt->user_agents[url_index][0]) {
+    if (rt->user_agents[url_index][0]) {
         ua_str = rt->user_agents[url_index];
     } else {
         ua_str = "Happ/3.23.0";
@@ -448,7 +434,7 @@ int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int
 
     if (res != CURLE_OK) {
         curl_easy_cleanup(curl);
-        return -1;
+        return chunk.oversized ? oversized : -1;
     }
 
     long http_code = 0;
@@ -456,12 +442,51 @@ int fetch_url(const Route *rt, char *buf, int cap, const wchar_t* custom_ua, int
     curl_easy_cleanup(curl);
 
     if (http_code != 200) {
-        return -static_cast<int>(http_code);
+        return -1;
     }
 
-    return static_cast<int>(chunk.size);
+    return static_cast<int>(body.size());
 }
 #endif
+} // namespace
+
+struct UpstreamCache {
+    struct Entry {
+        std::mutex mutex;
+        std::chrono::steady_clock::time_point expires{};
+        std::shared_ptr<const Upstream> value;
+    };
+    std::chrono::seconds ttl;
+    std::array<Entry, 8> entries;
+};
+
+std::shared_ptr<UpstreamCache> make_upstream_cache(int seconds) {
+    auto cache = std::make_shared<UpstreamCache>();
+    cache->ttl = std::chrono::seconds(seconds);
+    return cache;
+}
+
+std::shared_ptr<const Upstream> fetch_upstream(const Route& route, int index) {
+    // Only configured sources share entries. Client-specific filtering and
+    // metadata overrides always operate on a fresh view of the raw response.
+    using Clock = std::chrono::steady_clock;
+    auto* entry = route.cache ? &route.cache->entries[index] : nullptr;
+    std::unique_lock<std::mutex> lock;
+    if (entry) {
+        lock = std::unique_lock(entry->mutex);
+        if (entry->value && Clock::now() < entry->expires) return entry->value;
+        entry->value.reset();
+    }
+    auto result = std::make_shared<Upstream>();
+    const int status = fetch_url(&route, result->body, index, &result->metadata);
+    if (status == oversized) throw std::length_error("Subscription exceeds 2 MiB limit");
+    if (status < 0) return {};
+    if (entry) {
+        entry->value = result;
+        entry->expires = Clock::now() + route.cache->ttl;
+    }
+    return result;
+}
 
 static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::string& target, int log_port,
                                    SubscriptionApp app) {
@@ -474,22 +499,13 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
         logm("  [FAIL] Port %d -> 400 Unsupported Conversion Target\n", log_port);
         return;
     }
-    char *body = static_cast<char *>(mem_alloc(BODY_CAP));
-    if (!body) {
-        constexpr std::string_view e = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\nOOM";
-        send(c, e.data(), static_cast<int>(e.length()), 0);
-        return;
-    }
-
     const auto started = std::chrono::steady_clock::now();
     const auto elapsed_ms = [started] {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started).count();
     };
     std::string out_payload;
-    std::vector<Proxy> all_proxies;
-    std::vector<Balancer> all_balancers;
-    std::vector<Rule> all_rules;
+    Conversion conversion;
     int success_count = 0;
 
     SubMetadata meta{};
@@ -497,13 +513,19 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
     bool have_preferred_meta = false;
 
     for (int i = 0; i < source_rt->url_count; i++) {
-        SubMetadata temp_meta{};
-        int blen = fetch_url(source_rt, body, static_cast<int>(BODY_CAP), nullptr, i, &temp_meta);
-        if (blen >= 0) {
+        std::shared_ptr<const Upstream> source;
+        try {
+            source = fetch_upstream(*source_rt, i);
+        } catch (const std::length_error&) {
+            send_all(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\nSubscription exceeds 2 MiB limit\n");
+            return;
+        }
+        if (source) {
+            auto temp_meta = source->metadata;
             success_count++;
             std::string filtered;
             const auto payload = filter_subscription_payload(
-                std::string_view(body, blen), *source_rt, overrides, temp_meta, filtered, !target.empty());
+                source->body, *source_rt, overrides, temp_meta, filtered, !target.empty());
             read_provider_id_fragment(temp_meta, source_rt->urls[i]);
             if (!target.empty()) {
                 merge_metadata_for_target(meta, temp_meta, preferred_metadata_source(target, *source_rt, i, temp_meta), have_preferred_meta);
@@ -512,13 +534,7 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
             }
 
             if (!target.empty()) {
-                std::vector<Proxy> p;
-                std::vector<Balancer> b;
-                std::vector<Rule> r;
-                parse_subscription(payload, p, b, r);
-                all_proxies.insert(all_proxies.end(), p.begin(), p.end());
-                all_balancers.insert(all_balancers.end(), b.begin(), b.end());
-                all_rules.insert(all_rules.end(), r.begin(), r.end());
+                conversion.add(payload);
             } else {
                 if (!out_payload.empty()) out_payload += "\n";
                 out_payload.append(payload);
@@ -530,8 +546,7 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
         std::string content_type;
         try {
             if (!target.empty()) {
-                out_payload = generate_target(target, all_proxies, all_balancers, all_rules,
-                                              source_rt->force_balancer, source_rt->name);
+                out_payload = conversion.generate(target, source_rt->force_balancer, source_rt->name);
                 content_type = converted_content_type(target);
             } else {
                 content_type = meta.content_type.empty() ? "text/plain; charset=utf-8" : meta.content_type;
@@ -545,7 +560,6 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
             send(c, response.data(), static_cast<int>(response.size()), 0);
             logm("  [FAIL] Port %d (target=%s) -> 422 Conversion Failed: %s\n\n",
                  log_port, target.c_str(), e.what());
-            mem_free(body);
             return;
         }
 
@@ -573,7 +587,6 @@ static void serve_converted_or_raw(SOCKET c, const Route *source_rt, const std::
         send(c, e.data(), static_cast<int>(e.length()), 0);
         logm_fmt("  [FAIL] Port {} -> 502 Upstream Failed ({} ms)\n\n", log_port, elapsed_ms());
     }
-    mem_free(body);
 }
 
 void handle_subconverter(SOCKET c, std::string_view req) {
@@ -752,7 +765,56 @@ void handle_client(SOCKET c, const Route *rt) {
     closesocket(c);
 }
 
-SOCKET make_listener(int port) {
+namespace {
+class ClientPool {
+    struct Job { SOCKET socket; const Route* route; };
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    std::deque<Job> pending;
+    std::vector<std::jthread> workers;
+
+    void run(std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            std::unique_lock lock(mutex);
+            ready.wait(lock, stop, [&]{ return !pending.empty(); });
+            if (stop.stop_requested()) return;
+            auto job = pending.front();
+            pending.pop_front();
+            lock.unlock();
+            try {
+                handle_client(job.socket, job.route);
+            } catch (const std::exception&) {
+                closesocket(job.socket);
+                logm("Client handler failed\n");
+            }
+        }
+    }
+
+public:
+    ClientPool() {
+        for (int i = 0; i < 4; ++i) {
+            workers.emplace_back([this](std::stop_token stop) { run(stop); });
+        }
+    }
+    void submit(SOCKET socket, const Route* route) {
+        {
+            std::lock_guard lock(mutex);
+            if (pending.size() >= 16) {
+                closesocket(socket);
+                return;
+            }
+            pending.push_back({socket, route});
+        }
+        ready.notify_one();
+    }
+    ~ClientPool() {
+        for (auto& worker : workers) worker.request_stop();
+        workers.clear(); // Join active requests before releasing sockets or Winsock.
+        for (auto job : pending) closesocket(job.socket);
+    }
+};
+
+SOCKET make_listener(int port, bool loopback_only) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return s;
 
@@ -761,17 +823,49 @@ SOCKET make_listener(int port) {
 
     struct sockaddr_in a{};
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_addr.s_addr = htonl(loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
     a.sin_port = htons(static_cast<u_short>(port));
 
-    if (bind(s, reinterpret_cast<struct sockaddr *>(&a), sizeof(a)) == SOCKET_ERROR || listen(s, 4) == SOCKET_ERROR) {
+    if (bind(s, reinterpret_cast<struct sockaddr *>(&a), sizeof(a)) == SOCKET_ERROR || listen(s, 16) == SOCKET_ERROR) {
         closesocket(s);
         return INVALID_SOCKET;
     }
     return s;
 }
 
-void server_loop() {
+void serve_clients() {
+    ClientPool pool;
+    for (;;) {
+#ifdef _WIN32
+        if (WaitForSingleObject(g_Stop, 0) == WAIT_OBJECT_0) break;
+#else
+        if (g_Stop) break;
+#endif
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        SOCKET max_sd = 0;
+        for (int i = 0; i < g_RouteCount; i++) {
+            SOCKET s = g_Routes[i].listen_sock;
+            if (s != INVALID_SOCKET) {
+                FD_SET(s, &rfds);
+                if (s > max_sd) max_sd = s;
+            }
+        }
+        struct timeval tv = { 1, 0 };
+        if (select(static_cast<int>(max_sd + 1), &rfds, nullptr, nullptr, &tv) <= 0) continue;
+        for (int i = 0; i < g_RouteCount; i++) {
+            const auto& route = g_Routes[i];
+            SOCKET s = route.listen_sock;
+            if (s != INVALID_SOCKET && FD_ISSET(s, &rfds)) {
+                SOCKET c = accept(s, nullptr, nullptr);
+                if (c != INVALID_SOCKET) pool.submit(c, &route);
+            }
+        }
+    }
+}
+} // namespace
+
+void server_loop(bool loopback_only) {
 #ifdef _WIN32
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -779,10 +873,10 @@ void server_loop() {
 
     int active_sockets = 0;
     for (int i = 0; i < g_RouteCount; i++) {
-        g_Routes[i].listen_sock = make_listener(g_Routes[i].local_port);
+        g_Routes[i].listen_sock = make_listener(g_Routes[i].local_port, loopback_only);
         if (g_Routes[i].listen_sock != INVALID_SOCKET) {
-            logm("Listening on 0.0.0.0:%d%s\n",
-                 g_Routes[i].local_port,
+            logm("Listening on %s:%d%s\n",
+                 loopback_only ? "127.0.0.1" : "0.0.0.0", g_Routes[i].local_port,
                  g_Routes[i].is_subconverter ? " (embedded subconverter)" : (g_Routes[i].is_convert ? " (convert)" : " (base)"));
             active_sockets++;
         } else {
@@ -798,42 +892,7 @@ void server_loop() {
         return;
     }
 
-    for (;;) {
-#ifdef _WIN32
-        if (WaitForSingleObject(g_Stop, 0) == WAIT_OBJECT_0) break;
-#else
-        if (g_Stop) break;
-#endif
-
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        SOCKET max_sd = 0;
-
-        for (int i = 0; i < g_RouteCount; i++) {
-            SOCKET s = g_Routes[i].listen_sock;
-            if (s != INVALID_SOCKET) {
-                FD_SET(s, &rfds);
-                if (s > max_sd) max_sd = s;
-            }
-        }
-
-        struct timeval tv = { 1, 0 };
-        int r = select(static_cast<int>(max_sd + 1), &rfds, nullptr, nullptr, &tv);
-
-        if (r > 0) {
-            for (int i = 0; i < g_RouteCount; i++) {
-                SOCKET s = g_Routes[i].listen_sock;
-                if (s != INVALID_SOCKET && FD_ISSET(s, &rfds)) {
-                    SOCKET c = accept(s, nullptr, nullptr);
-                    if (c != INVALID_SOCKET) {
-                        std::thread([c, i]() {
-                            handle_client(c, &g_Routes[i]);
-                        }).detach();
-                    }
-                }
-            }
-        }
-    }
+    serve_clients();
 
     for (int i = 0; i < g_RouteCount; i++) {
         if (g_Routes[i].listen_sock != INVALID_SOCKET) {
